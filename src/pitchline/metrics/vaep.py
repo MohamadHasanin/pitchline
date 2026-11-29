@@ -7,6 +7,11 @@ score.
 
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GroupKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from pitchline.metrics.spadl import ACTION_TYPES, BODY_PARTS, RESULTS
 from pitchline.schema import PITCH_LENGTH, PITCH_WIDTH
@@ -15,6 +20,13 @@ SHOTS = ("shot", "shot_penalty", "shot_freekick")
 WINDOW = 10  # "soon" = this action or one of the next 9, as in the VAEP paper
 STATE = 3  # a game state is this action (a0) and the two before it (a1, a2)
 PERIOD_START_MIN = {1: 0, 2: 45, 3: 90, 4: 105}  # minutes of play before each period
+FOLDS = 5  # each action is predicted by models trained on the other folds' matches
+MAX_GAP = 10  # seconds; after a longer pause the previous action no longer sets the context
+
+# Strongly regularized logistic regression: with ~1,000 goals and ~200 concedes, default
+# gradient boosting overfit the conceding model (AUC 0.53, worse than predicting the average).
+# This matched cautious boosting on held-out matches (AUC 0.78 / 0.80) and runs 30x faster.
+MODEL = make_pipeline(StandardScaler(), LogisticRegression(C=0.05, max_iter=2000))
 
 
 def goals(actions: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
@@ -43,7 +55,7 @@ def labels(actions: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"scores": scores, "concedes": concedes})
 
 
-def features(actions: pd.DataFrame) -> pd.DataFrame:
+def features(actions: pd.DataFrame, state: int = STATE) -> pd.DataFrame:
     """Game-state features for each action: its own description and the two before it.
 
     Every action is in its own team's frame (attacking left to right), so earlier actions by
@@ -52,7 +64,7 @@ def features(actions: pd.DataFrame) -> pd.DataFrame:
     """
     keys = [actions["game_id"], actions["period_id"]]
     cols = {}
-    for i in range(STATE):
+    for i in range(state):
         a = actions if i == 0 else actions.groupby(keys).shift(i).fillna(actions)
         p = f"a{i}_"
         other = a["team_id"] != actions["team_id"]
@@ -96,3 +108,51 @@ def score_before(actions: pd.DataFrame) -> dict[str, pd.Series]:
         "goalscore_opponent": opponent,
         "goalscore_diff": team - opponent,
     }
+
+
+def probabilities(X: pd.DataFrame, y: pd.DataFrame, games: pd.Series) -> pd.DataFrame:
+    """P(scores) and P(concedes) for every action, from models that never saw its game.
+
+    Games are split into FOLDS groups; for each, a scoring and a conceding model are trained
+    on the other groups and predict the held-out one.
+    """
+    X = X.astype(float)
+    p = pd.DataFrame(index=X.index, columns=list(y.columns), dtype=float)
+    for train, test in GroupKFold(n_splits=FOLDS).split(X, groups=games):
+        for label in y.columns:
+            model = clone(MODEL)  # a fresh, unfitted copy for every fold and label
+            model.fit(X.iloc[train], y[label].iloc[train])
+            p.iloc[test, p.columns.get_loc(label)] = model.predict_proba(X.iloc[test])[:, 1]
+    return p
+
+
+def values(actions: pd.DataFrame, p: pd.DataFrame) -> pd.DataFrame:
+    """VAEP value of each action: how much it raised P(scores) and lowered P(concedes).
+
+    The previous action's probabilities are swapped when it was by the other team (its
+    scoring chance is our conceding chance), and set to 0 at the start of a period, after a
+    pause of more than MAX_GAP seconds, or after a goal (play restarts from a kick-off).
+    """
+    keys = [actions["game_id"], actions["period_id"]]
+
+    def prev(s: pd.Series, **kwargs) -> pd.Series:
+        return s.groupby(keys).shift(1, **kwargs)
+
+    same = prev(actions["team_id"]) == actions["team_id"]
+    prev_scores = prev(p["scores"]).where(same, prev(p["concedes"]))
+    prev_concedes = prev(p["concedes"]).where(same, prev(p["scores"]))
+    goal, own_goal = goals(actions)
+    reset = (actions["time_seconds"] - prev(actions["time_seconds"]) > MAX_GAP) | prev(
+        goal | own_goal, fill_value=False
+    )
+    prev_scores = prev_scores.mask(reset, 0.0).fillna(0.0)  # missing = start of a period
+    prev_concedes = prev_concedes.mask(reset, 0.0).fillna(0.0)
+    offensive = p["scores"] - prev_scores
+    defensive = -(p["concedes"] - prev_concedes)
+    return pd.DataFrame(
+        {
+            "offensive_value": offensive,
+            "defensive_value": defensive,
+            "vaep_value": offensive + defensive,
+        }
+    )
