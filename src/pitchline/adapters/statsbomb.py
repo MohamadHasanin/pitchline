@@ -117,10 +117,10 @@ def extra(event: Event, event_id: str) -> str:
         fields["pass_height"] = "high"  # decides crossed vs short corners and free kicks
     if keeper := qualifier(event, GoalkeeperQualifier):
         fields["keeper"] = keeper  # save, claim, punch, pick_up, ...
-    # A duel can carry several kinds (e.g. aerial + loose ball); keep the first in this order,
-    # since SPADL only counts ground duels (as tackles).
+    # A duel can carry several kinds (e.g. a 50/50 is ground + loose ball); keep the first in
+    # this order, since SPADL only counts ground duels that aren't 50/50s (as tackles).
     kinds = {q.value for q in event.qualifiers or [] if isinstance(q, DuelQualifier)}
-    order = (DuelType.AERIAL, DuelType.GROUND, DuelType.LOOSE_BALL)
+    order = (DuelType.AERIAL, DuelType.LOOSE_BALL, DuelType.GROUND)
     if kind := next((k for k in order if k in kinds), None):
         fields["duel"] = kind.name.lower()  # aerial, ground or loose_ball
     return json.dumps(fields)
