@@ -36,13 +36,18 @@ def load_grid() -> np.ndarray:
     return np.array(json.loads(GRID_FILE.read_text()))
 
 
-def threat(x: pd.Series, y: pd.Series) -> np.ndarray:
-    """Grid value of the zone each (x, y) falls in; points on the far edges use the last zone."""
-    grid = load_grid()
-    rows, cols = grid.shape
+def zone(x: pd.Series, y: pd.Series) -> np.ndarray:
+    """Grid zone each (x, y) falls in, numbered row * 12 + col (0-95): row 0 is along y = 0,
+    col 0 is the acting team's own goal line. Points on the far edges use the last zone."""
+    rows, cols = load_grid().shape
     col = np.clip((x / PITCH_LENGTH * cols).astype(int), 0, cols - 1)
     row = np.clip((y / PITCH_WIDTH * rows).astype(int), 0, rows - 1)
-    return grid[row, col]
+    return np.asarray(row * cols + col)
+
+
+def threat(x: pd.Series, y: pd.Series) -> np.ndarray:
+    """Grid value of the zone each (x, y) falls in."""
+    return load_grid().ravel()[zone(x, y)]  # ravel lists the grid row by row, as zone() counts
 
 
 def xt(actions: pd.DataFrame) -> pd.Series:
