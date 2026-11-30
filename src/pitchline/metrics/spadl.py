@@ -135,6 +135,8 @@ class ActionSchema(pa.DataFrameModel):
     time_seconds: Series[float] = pa.Field(ge=0)  # from the start of the period
     team_id: Series[str]
     player_id: Series[str]
+    possession_id: Series[int] = pa.Field(ge=1)  # the possession it belongs to, in the game
+    possession_team_id: Series[str]  # the team in control, which may not be team_id
     start_x: Series[float] = pa.Field(ge=0, le=PITCH_LENGTH)
     start_y: Series[float] = pa.Field(ge=0, le=PITCH_WIDTH)
     end_x: Series[float] = pa.Field(ge=0, le=PITCH_LENGTH)
@@ -152,8 +154,22 @@ class ActionSchema(pa.DataFrameModel):
         unique = ["game_id", "action_id"]
 
 
+POSSESSION = ["possession_id", "possession_team_id"]
+
+
+def fill_possessions(events: pd.DataFrame) -> pd.DataFrame:
+    """One match's events with every possession set: gaps take the previous event's possession
+    (the first events take the next one's), as a possession runs until another starts."""
+    if events["possession_id"].isna().all():
+        raise NotImplementedError(
+            "no possession ids from this provider; computing our own isn't implemented yet"
+        )
+    return events.assign(**events[POSSESSION].ffill().bfill())
+
+
 def to_actions(events: pd.DataFrame) -> pd.DataFrame:
     """SPADL actions for one match's canonical events (silver), validated by ActionSchema."""
+    events = fill_possessions(events)
     extras = events["extra"].map(json.loads)
     # a foul's card is on a separate "card-<foul id>" row (see the adapter)
     cards = {
@@ -177,6 +193,8 @@ def to_actions(events: pd.DataFrame) -> pd.DataFrame:
                 "time_seconds": event["timestamp_s"],
                 "team_id": event["team_id"],
                 "player_id": event["player_id"],
+                "possession_id": event["possession_id"],
+                "possession_team_id": event["possession_team_id"],
                 "start_x": event["x"],
                 "start_y": event["y"],
                 "end_x": event["end_x"] if moved else event["x"],
