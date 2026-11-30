@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
 
-from pitchline.metrics.actions import GOLD_FILE
+from pitchline.metrics.actions import ACTIONS_FILE
 from pitchline.metrics.vaep import goals, labels, values
 
 
@@ -55,13 +55,13 @@ def test_values_reset_after_a_goal_and_after_a_long_pause():
     assert values(a, p)["offensive_value"].tolist()[1:] == pytest.approx([0.01, 0.02])
 
 
-gold = pytest.mark.skipif(not GOLD_FILE.exists(), reason="no gold data, run `make actions`")
+gold = pytest.mark.skipif(not ACTIONS_FILE.exists(), reason="no gold data, run `make actions`")
 VAEP = ["offensive_value", "defensive_value", "vaep_value", "p_scores", "p_concedes"]
 
 
 @pytest.fixture(scope="module")
 def table():
-    return pd.read_parquet(GOLD_FILE)
+    return pd.read_parquet(ACTIONS_FILE)
 
 
 @gold
