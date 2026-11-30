@@ -21,6 +21,8 @@ def events():
             "player_id": ["5574", "6001", None],
             "event_type": ["pass", "shot", "formation_change"],
             "outcome": ["success", "fail", None],
+            "possession_id": [2, 5, None],
+            "possession_team_id": ["914", "914", None],
             "x": [52.5, 96.8, None],
             "y": [34.0, 23.5, None],
             "end_x": [35.9, 102.2, None],
@@ -28,7 +30,7 @@ def events():
             "body_part": ["right_foot", "right_foot", None],
             "set_piece_type": ["kick_off", None, None],
             "xg": [None, 0.096, None],
-            "extra": [json.dumps({"possession": 2}), json.dumps({"possession": 5}), None],
+            "extra": [json.dumps({"type": "Pass"}), json.dumps({"type": "Shot"}), None],
         }
     )
 
@@ -51,6 +53,7 @@ def test_ids_are_coerced_to_strings(events):
         pytest.param(lambda df: df.drop(columns="xg"), id="missing-column"),
         pytest.param(lambda df: df.assign(event_id=["e1", "e1", "e3"]), id="duplicate-event"),
         pytest.param(lambda df: df.assign(team_id=["914", None, "773"]), id="null-team"),
+        pytest.param(lambda df: df.assign(possession_id=[0, 5, None]), id="possession-below-1"),
     ],
 )
 def test_invalid_events_fail(events, break_it):

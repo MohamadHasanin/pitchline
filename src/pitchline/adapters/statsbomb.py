@@ -99,9 +99,9 @@ def xg(event: Event) -> float | None:
 
 def extra(event: Event, event_id: str) -> str:
     """StatsBomb-only fields as JSON; derived events (ids like "out-<id>", "card-<id>") carry
-    their source event's raw data, so they only keep the possession number."""
+    their source event's raw data, so they don't repeat its type."""
     raw = event.raw_event
-    fields = {"possession": raw["possession"]}
+    fields = {}
     if event_id == raw["id"]:
         fields["type"] = raw["type"]["name"]
         if raw.get("under_pressure"):
@@ -149,6 +149,9 @@ def to_canonical(dataset: EventDataset, match_id: int) -> pd.DataFrame:
                 "player_id": e.player.player_id if e.player else None,
                 "event_type": e.event_type.name.lower(),
                 "outcome": outcome(e),
+                # derived events carry their source event's raw data, so the same possession
+                "possession_id": e.raw_event["possession"],
+                "possession_team_id": str(e.raw_event["possession_team"]["id"]),
                 "x": on_pitch(start.x, PITCH_LENGTH) if start else None,
                 "y": on_pitch(start.y, PITCH_WIDTH) if start else None,
                 "end_x": on_pitch(end.x, PITCH_LENGTH) if end else None,

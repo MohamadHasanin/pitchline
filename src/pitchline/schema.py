@@ -1,5 +1,6 @@
 """Canonical event schema: the contract every provider adapter's output must pass."""
 
+import pandas as pd
 import pandera.pandas as pa
 from kloppy.domain import BodyPart, EventType, SetPieceType
 from pandera.typing import Series
@@ -37,6 +38,12 @@ class EventSchema(pa.DataFrameModel):
     player_id: Series[str] = pa.Field(nullable=True)
     event_type: Series[str] = pa.Field(isin=EVENT_TYPES)
     outcome: Series[str] = pa.Field(isin=OUTCOMES, nullable=True)  # null when not applicable
+
+    # Possession: the provider's sequence number of the spell of play this event belongs to
+    # (1, 2, ... within a match) and the team in control during it, which can differ from
+    # team_id (e.g. a defender's tackle). Null when the provider doesn't record possessions.
+    possession_id: Series[pd.Int64Dtype] = pa.Field(ge=1, nullable=True)
+    possession_team_id: Series[str] = pa.Field(nullable=True)
 
     # Where, in the pitch frame above: null when the provider has no location (e.g. substitution);
     # end_x/end_y only for events that move the ball (pass, carry, shot).
