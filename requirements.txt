@@ -17,6 +17,8 @@ charset-normalizer==3.5.2
     # via requests
 cloudpickle==3.1.2
     # via joblib
+duckdb==2.0.1
+    # via pitchline
 frozenlist==1.8.0
     # via
     #   aiohttp

@@ -5,6 +5,7 @@ description = "football analytics pipeline: raw event data → canonical schema 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "duckdb>=2.0.1",
     "kloppy>=3.19.1",
     "pandas>=3.1.1",
     "pandera[pandas]>=0.35.0",
