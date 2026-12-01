@@ -21,6 +21,7 @@ from kloppy.domain import (
     PassQualifier,
     PassType,
     Point,
+    PositionType,
     SetPieceQualifier,
 )
 
@@ -168,14 +169,25 @@ def to_canonical(dataset: EventDataset, match_id: int) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def position_group(position: PositionType) -> str:
+    """Goalkeeper, Defender, Midfielder or Attacker. kloppy 3.19 raises KeyError for wing backs
+    (their parent "WingBack" is missing from PositionType); they are defenders."""
+    try:
+        return position.position_group.name
+    except KeyError:
+        return "Defender"
+
+
 def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
-    """One row per player who played, with kloppy's minutes on the pitch (stoppage time
-    included) stopped at the end of extra time, and StatsBomb's nickname from the raw file."""
+    """One row per player who played, with the position they started in, kloppy's minutes on
+    the pitch (stoppage time included) stopped at the end of extra time, and StatsBomb's
+    nickname from the raw file."""
     raw = json.loads((RAW_DIR / f"lineups/{match_id}.json").read_bytes())
     nicknames = {str(p["player_id"]): p["player_nickname"] for t in raw for p in t["lineup"]}
     rows = []
     for played in dataset.aggregate("minutes_played"):
         player, seconds = played.player, played.duration.total_seconds()
+        start = next(v for v in player.positions.items.values() if v is not None)  # first role
         if played.end_time.period.id == SHOOTOUT:  # take off the time spent in the shootout
             seconds -= played.end_time.timestamp.total_seconds()
         rows.append(
@@ -189,6 +201,8 @@ def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
                 "player_nickname": nicknames.get(player.player_id),
                 "jersey_number": player.jersey_no,
                 "starter": player.starting,
+                "position": start.long_name,
+                "position_group": position_group(start),
                 "minutes": seconds / 60,
             }
         )

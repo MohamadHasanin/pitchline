@@ -16,6 +16,7 @@ SELECT
     t.team_name,
     s.player_id,
     coalesce(p.player_nickname, p.player_name) AS player_name,
+    p.position_group AS player_position_group,  -- filter out 'Goalkeeper' in analysis
     s.x,
     s.y,
     sqrt(power(105 - s.x, 2) + power(34 - s.y, 2)) AS distance_to_goal,  -- to the goal centre

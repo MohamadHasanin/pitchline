@@ -10,6 +10,7 @@ EVENT_TYPES = tuple(e.name.lower() for e in EventType)
 BODY_PARTS = tuple(e.name.lower() for e in BodyPart)
 SET_PIECE_TYPES = tuple(e.name.lower() for e in SetPieceType)
 OUTCOMES = ("success", "fail")
+POSITION_GROUPS = ("Goalkeeper", "Defender", "Midfielder", "Attacker")
 
 # Coordinate frame: a standard 105 x 68 m pitch (FIFA's recommended size, also used by SPADL).
 # Providers each use their own system (StatsBomb 120 x 80, Wyscout/Opta 0-100, kloppy 0-1),
@@ -76,6 +77,8 @@ class LineupSchema(pa.DataFrameModel):
     player_nickname: Series[str] = pa.Field(nullable=True)  # the provider's short name, if any
     jersey_number: Series[pd.Int64Dtype] = pa.Field(ge=0, nullable=True)
     starter: Series[bool]
+    position: Series[str]  # where the player started in this match, e.g. "Right Center Back"
+    position_group: Series[str] = pa.Field(isin=POSITION_GROUPS)  # e.g. to leave out keepers
     # time on the pitch up to the end of extra time, stoppage time included; the penalty
     # shootout (period 5) isn't counted, as it isn't play
     minutes: Series[float] = pa.Field(ge=0)
