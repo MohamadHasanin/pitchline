@@ -1,4 +1,4 @@
-.PHONY: install lint test ingest silver actions pipeline clean
+.PHONY: install lint test ingest silver actions gold pipeline clean
 
 install:
 	uv sync
@@ -19,7 +19,10 @@ silver:
 actions:
 	uv run python -m pitchline.metrics.actions
 
-pipeline: ingest silver actions
+gold:
+	uv run python -m pitchline.gold.run
+
+pipeline: ingest silver actions gold
 
 clean:
 	rm -rf data/silver data/gold

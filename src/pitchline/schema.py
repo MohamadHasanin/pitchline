@@ -10,6 +10,7 @@ EVENT_TYPES = tuple(e.name.lower() for e in EventType)
 BODY_PARTS = tuple(e.name.lower() for e in BodyPart)
 SET_PIECE_TYPES = tuple(e.name.lower() for e in SetPieceType)
 OUTCOMES = ("success", "fail")
+POSITION_GROUPS = ("Goalkeeper", "Defender", "Midfielder", "Attacker")
 
 # Coordinate frame: a standard 105 x 68 m pitch (FIFA's recommended size, also used by SPADL).
 # Providers each use their own system (StatsBomb 120 x 80, Wyscout/Opta 0-100, kloppy 0-1),
@@ -62,3 +63,43 @@ class EventSchema(pa.DataFrameModel):
         strict = True  # reject columns not defined above
         coerce = True  # convert to the declared types (e.g. int IDs to str); fail if impossible
         unique = ["source", "match_id", "event_id"]  # one row per event
+
+
+class LineupSchema(pa.DataFrameModel):
+    """One row per player who played in a match, from any provider."""
+
+    source: Series[str]
+    match_id: Series[str]
+    team_id: Series[str]
+    team_name: Series[str]
+    player_id: Series[str]
+    player_name: Series[str]  # full name
+    player_nickname: Series[str] = pa.Field(nullable=True)  # the provider's short name, if any
+    jersey_number: Series[pd.Int64Dtype] = pa.Field(ge=0, nullable=True)
+    starter: Series[bool]
+    position: Series[str]  # where the player started in this match, e.g. "Right Center Back"
+    position_group: Series[str] = pa.Field(isin=POSITION_GROUPS)  # e.g. to leave out keepers
+    # time on the pitch up to the end of extra time, stoppage time included; the penalty
+    # shootout (period 5) isn't counted, as it isn't play
+    minutes: Series[float] = pa.Field(ge=0)
+
+    class Config:
+        strict = True
+        coerce = True
+        unique = ["source", "match_id", "player_id"]
+
+
+class MatchSchema(pa.DataFrameModel):
+    """One row per match, from any provider: when, which stage, and who was at home."""
+
+    source: Series[str]
+    match_id: Series[str]
+    match_date: Series[pd.Timestamp]
+    stage: Series[str]  # e.g. "Group Stage", "Round of 16", "Final"
+    home_team_id: Series[str]
+    away_team_id: Series[str]
+
+    class Config:
+        strict = True
+        coerce = True
+        unique = ["source", "match_id"]
