@@ -3,12 +3,22 @@ import pytest
 
 from pitchline.gold.run import GOLD_DIR, run
 
-TABLES = ("shots", "passes", "player_match", "team_match")
+TABLES = ("shots", "passes", "player_match", "player_totals", "team_match")
 SHOTS = ("shot", "shot_penalty", "shot_freekick")
 PASSES = (
     "pass", "cross", "throw_in", "freekick_short", "freekick_crossed",
     "corner_short", "corner_crossed", "goalkick",
 )  # fmt: skip
+MIN_MINUTES = 180  # as in player_totals.sql
+COUNTS = {  # player_match column -> SPADL type
+    "tackles": "tackle",
+    "interceptions": "interception",
+    "clearances": "clearance",
+    "saves": "keeper_save",
+    "claims": "keeper_claim",
+    "punches": "keeper_punch",
+    "pick_ups": "keeper_pick_up",
+}
 
 pytestmark = pytest.mark.skipif(
     not all((GOLD_DIR / f"{t}.parquet").exists() for t in TABLES),
@@ -18,7 +28,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def gold():
-    """The four SQL tables plus the actions they come from, outside the shootout."""
+    """The SQL tables, plus the actions they come from and those outside the shootout."""
     tables = {t: pd.read_parquet(GOLD_DIR / f"{t}.parquet") for t in (*TABLES, "actions")}
     tables["play"] = tables["actions"][tables["actions"]["period_id"] < 5]
     return tables
@@ -92,3 +102,114 @@ def test_team_match_agrees_with_player_match(gold):
     assert (teams["passes"] == teams["passes_players"]).all()
     assert teams["xg_for"].to_numpy() == pytest.approx(teams["xg"].to_numpy())
     assert teams["vaep"].to_numpy() == pytest.approx(teams["vaep_players"].to_numpy())
+
+
+def test_player_match_defensive_and_keeper_counts_are_the_spadl_ones(gold):
+    for column, spadl_type in COUNTS.items():
+        assert gold["player_match"][column].sum() == (gold["play"]["type_name"] == spadl_type).sum()
+
+
+def test_keepers_concede_every_goal_from_the_opponents_shots(gold):
+    keepers = gold["player_match"][gold["player_match"]["position_group"] == "Goalkeeper"]
+    conceded = keepers.groupby(["game_id", "team_id"])["goals_conceded"].sum()
+    teams = gold["team_match"].set_index(["game_id", "team_id"])
+    shots = gold["shots"][(gold["shots"]["period_id"] < 5) & gold["shots"]["is_goal"]]
+    from_shots = shots.groupby(["game_id", "team_id"]).size()  # goals scored from shots
+    for (game, team), row in teams.iterrows():
+        assert conceded[(game, team)] == from_shots.get((game, row["opponent_id"]), 0)
+
+
+def test_player_totals_hold_every_player_with_enough_minutes(gold):
+    totals = gold["player_totals"]
+    minutes = gold["player_match"].groupby("player_id")["minutes"].sum()
+    assert set(totals["player_id"]) == set(minutes[minutes >= MIN_MINUTES].index)
+    assert totals["player_id"].is_unique
+
+
+def test_player_totals_add_up_to_player_match(gold):
+    columns = [
+        "minutes", "goals", "xg", "passes", "xt", "vaep", *COUNTS, "goals_conceded",
+        "backward_passes", "backward_passes_completed", "backward_xt_following",
+        "xg_chain", "xg_buildup",
+    ]  # fmt: skip
+    sums = gold["player_match"].groupby("player_id")[columns].sum()
+    totals = gold["player_totals"].set_index("player_id")
+    for column in columns:
+        assert totals[column].to_numpy() == pytest.approx(sums.loc[totals.index, column].to_numpy())
+
+
+def test_per_90_is_total_over_minutes(gold):
+    totals = gold["player_totals"]
+    for column in totals.columns[totals.columns.str.endswith("_p90")]:
+        if "_padj" not in column:
+            raw = totals[column.removesuffix("_p90")]
+            assert totals[column].to_numpy() == pytest.approx(
+                (raw / totals["minutes"] * 90).to_numpy()
+            )
+
+
+def test_possession_adjustment_is_applied_match_by_match(gold):
+    """Rebuilt from player_match and team_match: each match's value x 0.5 / possession share
+    (own for attacking columns, the opponent's for defensive ones), summed, per 90."""
+    attacking = ["goals", "xg", "shots", "passes_completed", "progressive_passes", "xt"]
+    defensive = ["tackles", "interceptions", "clearances"]
+    share = gold["team_match"][["game_id", "team_id", "possession_share"]]
+    matches = gold["player_match"].merge(share, on=["game_id", "team_id"])
+    matches[attacking] = matches[attacking].mul(0.5 / matches["possession_share"], axis=0)
+    matches[defensive] = matches[defensive].mul(0.5 / (1 - matches["possession_share"]), axis=0)
+    adjusted = matches.groupby("player_id")[attacking + defensive].sum()
+    totals = gold["player_totals"].set_index("player_id")
+    for column in attacking + defensive:
+        expected = adjusted.loc[totals.index, column] / totals["minutes"] * 90
+        assert totals[f"{column}_padj_p90"].to_numpy() == pytest.approx(expected.to_numpy())
+    assert "vaep_padj_p90" not in totals.columns  # VAEP is never adjusted
+
+
+def test_save_pct_is_set_for_keepers_only(gold):
+    totals = gold["player_totals"]
+    keepers = totals[totals["position_group"] == "Goalkeeper"]
+    assert totals["save_pct"].notna().equals(totals["position_group"] == "Goalkeeper")
+    expected = keepers["saves"] / (keepers["saves"] + keepers["goals_conceded"])
+    assert keepers["save_pct"].to_numpy() == pytest.approx(expected.to_numpy())
+    assert keepers["save_pct"].between(0, 1).all()
+
+
+def test_pass_direction_follows_the_5_metre_rule(gold):
+    passes = gold["passes"]
+    along = passes["end_x"] - passes["start_x"]
+    assert ((passes["direction"] == "forward") == (along > 5)).all()
+    assert ((passes["direction"] == "backward") == (along < -5)).all()
+
+
+def test_xt_following_is_the_teams_next_three_actions(gold):
+    actions = gold["actions"].sort_values(["game_id", "action_id"])
+    team_xt = actions.groupby(["game_id", "possession_id", "team_id"])["xt"]
+    following = sum(team_xt.shift(-k).fillna(0) for k in (1, 2, 3)).rename("expected")
+    passes = gold["passes"].merge(
+        actions[["game_id", "action_id"]].join(following), on=["game_id", "action_id"]
+    )
+    assert passes["xt_following"].to_numpy() == pytest.approx(passes["expected"].to_numpy())
+
+
+def test_backward_pass_figures_agree_with_passes(gold):
+    passes = gold["passes"]
+    back = passes[~passes["from_set_piece"] & (passes["direction"] == "backward")]
+    back = back[back["period_id"] < 5]
+    completed = back[back["is_complete"]]
+    players = gold["player_match"]
+    assert players["backward_passes"].sum() == len(back)
+    assert players["backward_passes_completed"].sum() == len(completed)
+    assert players["backward_xt_following"].sum() == pytest.approx(completed["xt_following"].sum())
+
+
+def test_xg_chain_covers_the_teams_xg_and_buildup_stays_within_it(gold):
+    players = gold["player_match"]
+    assert (players["xg_buildup"] <= players["xg_chain"] + 1e-9).all()
+    chain = players.groupby(["game_id", "team_id"])["xg_chain"].sum()
+    teams = gold["team_match"].set_index(["game_id", "team_id"])
+    assert (teams["xg_for"] <= chain.loc[teams.index] + 1e-9).all()
+    shots = gold["shots"][gold["shots"]["period_id"] < 5]
+    own_xg = shots.groupby(["game_id", "player_id"])["xg"].sum()
+    assert (
+        players.set_index(["game_id", "player_id"]).loc[own_xg.index, "xg_chain"] >= own_xg - 1e-9
+    ).all()
