@@ -29,6 +29,22 @@ def test_lineups_pass_schema_with_eleven_starters_and_one_keeper(match):
     ).all()
 
 
+def test_lineup_times_on_the_pitch_add_up_to_minutes(match):
+    """Starters come on at kick-off, and on to off (period by period) equals `minutes`."""
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    lineups = pd.read_parquet(LINEUPS_DIR / f"{match['match_id']}.parquet")
+    length = events[events["period"] < 5].groupby("period")["timestamp_s"].max()  # period ends
+    starters = lineups[lineups["starter"]]
+    assert ((starters["start_period"] == 1) & (starters["start_seconds"] == 0)).all()
+    for p in lineups.itertuples():
+        played = sum(
+            (p.end_seconds if period == p.end_period else length[period])
+            - (p.start_seconds if period == p.start_period else 0)
+            for period in range(p.start_period, p.end_period + 1)
+        )
+        assert played / 60 == pytest.approx(p.minutes, abs=1e-3)
+
+
 def test_lineups_hold_every_player_with_actions(match):
     """Only players booked on the bench (a card and nothing else) may be missing."""
     events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")

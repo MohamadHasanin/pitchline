@@ -19,10 +19,34 @@ acts AS (  -- as in player_match.sql
         a.type_name IN ('shot', 'shot_penalty', 'shot_freekick') AS is_shot,
         -- progressive as in passes.sql: at least 25% closer to the goal centre (105, 34)
         sqrt(power(105 - a.end_x, 2) + power(34 - a.end_y, 2))
-            <= 0.75 * sqrt(power(105 - a.start_x, 2) + power(34 - a.start_y, 2)) AS is_progressive
+            <= 0.75 * sqrt(power(105 - a.start_x, 2) + power(34 - a.start_y, 2)) AS is_progressive,
+        -- open-play back pass, as direction = 'backward' in passes.sql (more than 5 m back)
+        a.type_name IN ('pass', 'cross') AND a.end_x - a.start_x < -5 AS is_back_pass,
+        -- xT of the team's next 3 actions in the possession, as xt_following in passes.sql
+        coalesce(sum(a.xt) OVER (
+            PARTITION BY a.game_id, a.possession_id, a.team_id
+            ORDER BY a.action_id
+            ROWS BETWEEN 1 FOLLOWING AND 3 FOLLOWING
+        ), 0) AS xt_following,
+        -- key pass: a pass the team's next action shoots from, or the receiver carries the
+        -- ball and then shoots (SPADL records his carry as an action in between)
+        a.type_name IN (
+            'pass', 'cross', 'throw_in', 'freekick_short', 'freekick_crossed',
+            'corner_short', 'corner_crossed', 'goalkick'
+        ) AND coalesce(
+            lead(a.type_name IN ('shot', 'shot_penalty', 'shot_freekick'), 1) OVER team_moves
+            OR (
+                lead(a.type_name, 1) OVER team_moves = 'dribble'
+                AND lead(a.type_name IN ('shot', 'shot_penalty', 'shot_freekick'), 2)
+                    OVER team_moves
+                AND lead(a.player_id, 1) OVER team_moves = lead(a.player_id, 2) OVER team_moves
+            ),
+            false
+        ) AS is_key_pass
     FROM actions AS a
     LEFT JOIN events AS e ON e.match_id = a.game_id AND e.event_id = a.original_event_id
     WHERE a.period_id < 5
+    WINDOW team_moves AS (PARTITION BY a.game_id, a.possession_id, a.team_id ORDER BY a.action_id)
 ),
 totals AS (  -- per player per match, as in player_match.sql
     SELECT
@@ -35,6 +59,11 @@ totals AS (  -- per player per match, as in player_match.sql
         count(*) FILTER (is_pass AND result_name = 'success') AS passes_completed,
         count(*) FILTER (is_pass AND result_name = 'success' AND is_progressive)
             AS progressive_passes,
+        count(*) FILTER (is_back_pass) AS backward_passes,
+        count(*) FILTER (is_back_pass AND result_name = 'success') AS backward_passes_completed,
+        -- what the team did right after his completed back passes
+        coalesce(sum(xt_following) FILTER (is_back_pass AND result_name = 'success'), 0)
+            AS backward_xt_following,
         sum(xt) AS xt,
         sum(offensive_value) AS offensive_vaep,
         sum(defensive_value) AS defensive_vaep,
@@ -63,6 +92,47 @@ conceded AS (  -- goals from the opponent's shots while on the pitch, as in play
             OR (g.period_id = l.end_period AND g.time_seconds <= l.end_seconds))
     GROUP BY l.match_id, l.player_id
 ),
+possession_xg AS (  -- xG chain and buildup, as in player_match.sql
+    SELECT game_id, possession_id, team_id, sum(xg) AS xg
+    FROM acts
+    WHERE is_shot
+    GROUP BY game_id, possession_id, team_id
+),
+finishing AS (  -- the shot, the key pass, and a carry straight into the player's own one
+    SELECT
+        game_id,
+        action_id,
+        is_shot OR is_key_pass OR coalesce(
+            type_name = 'dribble'
+            AND lead(player_id) OVER team_moves = player_id
+            AND lead(is_shot OR is_key_pass) OVER team_moves,
+            false
+        ) AS is_finishing
+    FROM acts
+    WINDOW team_moves AS (PARTITION BY game_id, possession_id, team_id ORDER BY action_id)
+),
+involvement AS (  -- the possessions each player took part in, for his team
+    SELECT
+        a.game_id,
+        a.possession_id,
+        a.team_id,
+        a.player_id,
+        bool_or(NOT f.is_finishing) AS in_buildup  -- did more than finish or set up the shot
+    FROM acts AS a
+    JOIN finishing AS f ON f.game_id = a.game_id AND f.action_id = a.action_id
+    GROUP BY a.game_id, a.possession_id, a.team_id, a.player_id
+),
+chains AS (  -- xG chain: all of them; buildup: not those where he only finished or set up
+    SELECT
+        i.game_id,
+        i.player_id,
+        sum(x.xg) AS xg_chain,
+        coalesce(sum(x.xg) FILTER (i.in_buildup), 0) AS xg_buildup
+    FROM involvement AS i
+    JOIN possession_xg AS x
+        ON x.game_id = i.game_id AND x.possession_id = i.possession_id AND x.team_id = i.team_id
+    GROUP BY i.game_id, i.player_id
+),
 shares AS (  -- each team's share of the time either team had the ball, as in team_match.sql
     SELECT
         game_id,
@@ -85,11 +155,14 @@ per_match AS (  -- every appearance, with the match's adjustment factors
         0.5 / s.own_share AS attack_factor,
         0.5 / (1 - s.own_share) AS defence_factor,
         t.* EXCLUDE (game_id, player_id),
-        c.goals_conceded
+        c.goals_conceded,
+        ch.xg_chain,
+        ch.xg_buildup
     FROM lineups AS l
     JOIN shares AS s ON s.game_id = l.match_id AND s.team_id = l.team_id
     LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
     LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
+    LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
 ),
 positions AS (  -- the position group a player spent most minutes in
     SELECT player_id, arg_max(position_group, group_minutes) AS position_group
@@ -111,10 +184,15 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         sum(minutes) AS minutes,
         coalesce(sum(goals), 0)::BIGINT AS goals,
         coalesce(sum(xg), 0) AS xg,
+        coalesce(sum(xg_chain), 0) AS xg_chain,
+        coalesce(sum(xg_buildup), 0) AS xg_buildup,
         coalesce(sum(shots), 0)::BIGINT AS shots,
         coalesce(sum(passes), 0)::BIGINT AS passes,
         coalesce(sum(passes_completed), 0)::BIGINT AS passes_completed,
         coalesce(sum(progressive_passes), 0)::BIGINT AS progressive_passes,
+        coalesce(sum(backward_passes), 0)::BIGINT AS backward_passes,
+        coalesce(sum(backward_passes_completed), 0)::BIGINT AS backward_passes_completed,
+        coalesce(sum(backward_xt_following), 0) AS backward_xt_following,
         coalesce(sum(xt), 0) AS xt,
         coalesce(sum(offensive_vaep), 0) AS offensive_vaep,
         coalesce(sum(defensive_vaep), 0) AS defensive_vaep,
@@ -151,11 +229,20 @@ SELECT
     -- raw totals
     p.goals,
     p.xg,
+    p.xg_chain,  -- xG of the team's possessions he took part in
+    p.xg_buildup,  -- same, without those where he only finished or set up the shot
     p.shots,
     p.passes,
     p.passes_completed,
     p.passes_completed / nullif(p.passes, 0) AS pass_completion,  -- over all matches
     p.progressive_passes,
+    p.backward_passes,  -- open play only
+    p.backward_passes_completed,
+    p.backward_passes_completed / nullif(p.backward_passes, 0) AS backward_pass_completion,
+    p.backward_xt_following,
+    -- average follow-up per completed back pass: the fairer comparison between players
+    p.backward_xt_following / nullif(p.backward_passes_completed, 0)
+        AS backward_xt_following_per_pass,
     p.xt,
     p.offensive_vaep,
     p.defensive_vaep,
@@ -174,9 +261,13 @@ SELECT
     -- per 90 minutes
     p.goals / p.minutes * 90 AS goals_p90,
     p.xg / p.minutes * 90 AS xg_p90,
+    p.xg_chain / p.minutes * 90 AS xg_chain_p90,
+    p.xg_buildup / p.minutes * 90 AS xg_buildup_p90,
     p.shots / p.minutes * 90 AS shots_p90,
     p.passes_completed / p.minutes * 90 AS passes_completed_p90,
     p.progressive_passes / p.minutes * 90 AS progressive_passes_p90,
+    p.backward_passes / p.minutes * 90 AS backward_passes_p90,
+    p.backward_xt_following / p.minutes * 90 AS backward_xt_following_p90,
     p.xt / p.minutes * 90 AS xt_p90,
     p.offensive_vaep / p.minutes * 90 AS offensive_vaep_p90,
     p.defensive_vaep / p.minutes * 90 AS defensive_vaep_p90,

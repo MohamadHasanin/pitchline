@@ -13,10 +13,34 @@ WITH acts AS (
         a.type_name IN ('shot', 'shot_penalty', 'shot_freekick') AS is_shot,
         -- progressive as in passes.sql: at least 25% closer to the goal centre (105, 34)
         sqrt(power(105 - a.end_x, 2) + power(34 - a.end_y, 2))
-            <= 0.75 * sqrt(power(105 - a.start_x, 2) + power(34 - a.start_y, 2)) AS is_progressive
+            <= 0.75 * sqrt(power(105 - a.start_x, 2) + power(34 - a.start_y, 2)) AS is_progressive,
+        -- open-play back pass, as direction = 'backward' in passes.sql (more than 5 m back)
+        a.type_name IN ('pass', 'cross') AND a.end_x - a.start_x < -5 AS is_back_pass,
+        -- xT of the team's next 3 actions in the possession, as xt_following in passes.sql
+        coalesce(sum(a.xt) OVER (
+            PARTITION BY a.game_id, a.possession_id, a.team_id
+            ORDER BY a.action_id
+            ROWS BETWEEN 1 FOLLOWING AND 3 FOLLOWING
+        ), 0) AS xt_following,
+        -- key pass: a pass the team's next action shoots from, or the receiver carries the
+        -- ball and then shoots (SPADL records his carry as an action in between)
+        a.type_name IN (
+            'pass', 'cross', 'throw_in', 'freekick_short', 'freekick_crossed',
+            'corner_short', 'corner_crossed', 'goalkick'
+        ) AND coalesce(
+            lead(a.type_name IN ('shot', 'shot_penalty', 'shot_freekick'), 1) OVER team_moves
+            OR (
+                lead(a.type_name, 1) OVER team_moves = 'dribble'
+                AND lead(a.type_name IN ('shot', 'shot_penalty', 'shot_freekick'), 2)
+                    OVER team_moves
+                AND lead(a.player_id, 1) OVER team_moves = lead(a.player_id, 2) OVER team_moves
+            ),
+            false
+        ) AS is_key_pass
     FROM actions AS a
     LEFT JOIN events AS e ON e.match_id = a.game_id AND e.event_id = a.original_event_id
     WHERE a.period_id < 5
+    WINDOW team_moves AS (PARTITION BY a.game_id, a.possession_id, a.team_id ORDER BY a.action_id)
 ),
 totals AS (
     SELECT
@@ -27,6 +51,11 @@ totals AS (
         count(*) FILTER (is_pass AND result_name = 'success') AS passes_completed,
         count(*) FILTER (is_pass AND result_name = 'success' AND is_progressive)
             AS progressive_passes,
+        count(*) FILTER (is_back_pass) AS backward_passes,
+        count(*) FILTER (is_back_pass AND result_name = 'success') AS backward_passes_completed,
+        -- what the team did right after his completed back passes
+        coalesce(sum(xt_following) FILTER (is_back_pass AND result_name = 'success'), 0)
+            AS backward_xt_following,
         count(*) FILTER (is_shot) AS shots,
         count(*) FILTER (is_shot AND result_name = 'success') AS goals,  -- own goals aren't
         coalesce(sum(xg) FILTER (is_shot), 0) AS xg,
@@ -60,6 +89,47 @@ conceded AS (  -- goals from the opponent's shots while the player was on the pi
         AND (g.period_id < l.end_period
             OR (g.period_id = l.end_period AND g.time_seconds <= l.end_seconds))
     GROUP BY l.match_id, l.player_id
+),
+possession_xg AS (  -- xG of each team's shots in each possession
+    SELECT game_id, possession_id, team_id, sum(xg) AS xg
+    FROM acts
+    WHERE is_shot
+    GROUP BY game_id, possession_id, team_id
+),
+finishing AS (  -- the shot, the key pass, and a carry straight into the player's own one
+    SELECT
+        game_id,
+        action_id,
+        is_shot OR is_key_pass OR coalesce(
+            type_name = 'dribble'
+            AND lead(player_id) OVER team_moves = player_id
+            AND lead(is_shot OR is_key_pass) OVER team_moves,
+            false
+        ) AS is_finishing
+    FROM acts
+    WINDOW team_moves AS (PARTITION BY game_id, possession_id, team_id ORDER BY action_id)
+),
+involvement AS (  -- the possessions each player took part in, for his team
+    SELECT
+        a.game_id,
+        a.possession_id,
+        a.team_id,
+        a.player_id,
+        bool_or(NOT f.is_finishing) AS in_buildup  -- did more than finish or set up the shot
+    FROM acts AS a
+    JOIN finishing AS f ON f.game_id = a.game_id AND f.action_id = a.action_id
+    GROUP BY a.game_id, a.possession_id, a.team_id, a.player_id
+),
+chains AS (  -- xG chain: all of them; buildup: not those where he only finished or set up
+    SELECT
+        i.game_id,
+        i.player_id,
+        sum(x.xg) AS xg_chain,
+        coalesce(sum(x.xg) FILTER (i.in_buildup), 0) AS xg_buildup
+    FROM involvement AS i
+    JOIN possession_xg AS x
+        ON x.game_id = i.game_id AND x.possession_id = i.possession_id AND x.team_id = i.team_id
+    GROUP BY i.game_id, i.player_id
 )
 SELECT
     l.match_id AS game_id,
@@ -76,9 +146,15 @@ SELECT
     coalesce(t.passes_completed, 0) AS passes_completed,
     t.passes_completed / nullif(t.passes, 0) AS pass_completion,  -- missing with no passes
     coalesce(t.progressive_passes, 0) AS progressive_passes,
+    coalesce(t.backward_passes, 0) AS backward_passes,  -- open play only
+    coalesce(t.backward_passes_completed, 0) AS backward_passes_completed,
+    t.backward_passes_completed / nullif(t.backward_passes, 0) AS backward_pass_completion,
+    coalesce(t.backward_xt_following, 0) AS backward_xt_following,
     coalesce(t.shots, 0) AS shots,
     coalesce(t.goals, 0) AS goals,
     coalesce(t.xg, 0) AS xg,
+    coalesce(ch.xg_chain, 0) AS xg_chain,  -- xG of the team's possessions he took part in
+    coalesce(ch.xg_buildup, 0) AS xg_buildup,  -- same, without shot / key pass only ones
     coalesce(t.tackles, 0) AS tackles,
     coalesce(t.interceptions, 0) AS interceptions,
     coalesce(t.clearances, 0) AS clearances,
@@ -94,4 +170,5 @@ SELECT
 FROM lineups AS l
 LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
 LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
+LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
 ORDER BY game_id, team_id, starter DESC, minutes DESC
