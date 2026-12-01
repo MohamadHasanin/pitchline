@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
 
-from pitchline.adapters.statsbomb import SILVER_DIR, SOURCE
-from pitchline.schema import EventSchema
+from pitchline.adapters.statsbomb import LINEUPS_DIR, MATCHES_FILE, SILVER_DIR, SOURCE
+from pitchline.schema import EventSchema, LineupSchema, MatchSchema
 
 pytestmark = pytest.mark.skipif(
     not SILVER_DIR.exists(), reason="no silver data, run `make silver` first"
@@ -17,3 +17,30 @@ def test_match_passes_schema(match):
     events = EventSchema.validate(pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet"))
     assert (events["source"] == SOURCE).all()
     assert (events["match_id"] == str(match["match_id"])).all()
+
+
+def test_lineups_pass_schema_with_eleven_starters_and_one_keeper(match):
+    lineups = LineupSchema.validate(pd.read_parquet(LINEUPS_DIR / f"{match['match_id']}.parquet"))
+    starters = lineups[lineups["starter"]]
+    assert lineups["team_id"].nunique() == 2
+    assert (starters.groupby("team_id").size() == 11).all()
+    assert (
+        starters.groupby("team_id")["position_group"].agg(lambda g: (g == "Goalkeeper").sum()) == 1
+    ).all()
+
+
+def test_lineups_hold_every_player_with_actions(match):
+    """Only players booked on the bench (a card and nothing else) may be missing."""
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    lineups = pd.read_parquet(LINEUPS_DIR / f"{match['match_id']}.parquet")
+    missing = events[events["player_id"].notna() & ~events["player_id"].isin(lineups["player_id"])]
+    assert (missing["event_type"] == "card").all()
+
+
+def test_matches_pass_schema_and_follow_the_match_list(matches):
+    table = MatchSchema.validate(pd.read_parquet(MATCHES_FILE)).set_index("match_id")
+    assert set(table.index) == {str(m["match_id"]) for m in matches}
+    for m in matches:
+        row = table.loc[str(m["match_id"])]
+        assert row["home_team_id"] == str(m["home_team"]["home_team_id"])
+        assert row["away_team_id"] == str(m["away_team"]["away_team_id"])
