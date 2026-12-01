@@ -30,6 +30,10 @@ totals AS (
         count(*) FILTER (is_shot) AS shots,
         count(*) FILTER (is_shot AND result_name = 'success') AS goals,  -- own goals aren't
         coalesce(sum(xg) FILTER (is_shot), 0) AS xg,
+        -- defensive actions, won or lost: ground duels (tackles), interceptions, clearances
+        count(*) FILTER (type_name = 'tackle') AS tackles,
+        count(*) FILTER (type_name = 'interception') AS interceptions,
+        count(*) FILTER (type_name = 'clearance') AS clearances,
         sum(xt) AS xt,
         sum(offensive_value) AS offensive_vaep,
         sum(defensive_value) AS defensive_vaep,
@@ -55,6 +59,9 @@ SELECT
     coalesce(t.shots, 0) AS shots,
     coalesce(t.goals, 0) AS goals,
     coalesce(t.xg, 0) AS xg,
+    coalesce(t.tackles, 0) AS tackles,
+    coalesce(t.interceptions, 0) AS interceptions,
+    coalesce(t.clearances, 0) AS clearances,
     coalesce(t.xt, 0) AS xt,
     coalesce(t.offensive_vaep, 0) AS offensive_vaep,
     coalesce(t.defensive_vaep, 0) AS defensive_vaep,
