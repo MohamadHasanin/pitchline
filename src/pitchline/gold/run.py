@@ -5,7 +5,7 @@ from pathlib import Path
 
 import duckdb
 
-from pitchline.adapters.statsbomb import LINEUPS_DIR, SILVER_DIR
+from pitchline.adapters.statsbomb import LINEUPS_DIR, MATCHES_FILE, SILVER_DIR
 from pitchline.metrics.actions import ACTIONS_FILE, POSSESSIONS_FILE
 
 SQL_DIR = Path(__file__).with_name("sql")
@@ -13,6 +13,7 @@ GOLD_DIR = ACTIONS_FILE.parent
 VIEWS = {  # name in SQL -> Parquet file(s)
     "events": SILVER_DIR / "*.parquet",
     "lineups": LINEUPS_DIR / "*.parquet",
+    "matches": MATCHES_FILE.parent / "*.parquet",  # one file per source
     "actions": ACTIONS_FILE,
     "possessions": POSSESSIONS_FILE,
 }

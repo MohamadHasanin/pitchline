@@ -87,3 +87,19 @@ class LineupSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["source", "match_id", "player_id"]
+
+
+class MatchSchema(pa.DataFrameModel):
+    """One row per match, from any provider: when, which stage, and who was at home."""
+
+    source: Series[str]
+    match_id: Series[str]
+    match_date: Series[pd.Timestamp]
+    stage: Series[str]  # e.g. "Group Stage", "Round of 16", "Final"
+    home_team_id: Series[str]
+    away_team_id: Series[str]
+
+    class Config:
+        strict = True
+        coerce = True
+        unique = ["source", "match_id"]

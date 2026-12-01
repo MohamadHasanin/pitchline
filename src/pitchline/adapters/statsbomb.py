@@ -1,5 +1,5 @@
 """Convert raw StatsBomb files into canonical silver tables: events (EventSchema) and lineups
-(LineupSchema), one Parquet file per match each."""
+(LineupSchema), one Parquet file per match each, and the matches (MatchSchema) in one file."""
 
 import json
 from pathlib import Path
@@ -26,11 +26,12 @@ from kloppy.domain import (
 )
 
 from pitchline.ingest.statsbomb import MATCHES, RAW_DIR
-from pitchline.schema import PITCH_LENGTH, PITCH_WIDTH, EventSchema, LineupSchema
+from pitchline.schema import PITCH_LENGTH, PITCH_WIDTH, EventSchema, LineupSchema, MatchSchema
 
 SOURCE = "statsbomb"
 SILVER_DIR = Path("data/silver/events") / SOURCE
 LINEUPS_DIR = Path("data/silver/lineups") / SOURCE
+MATCHES_FILE = Path("data/silver/matches") / f"{SOURCE}.parquet"
 SHOOTOUT = 5  # period id of the penalty shootout
 
 # The canonical pitch frame from schema.py, in the form kloppy's transform() expects.
@@ -209,6 +210,23 @@ def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def to_matches(matches: list[dict]) -> pd.DataFrame:
+    """One row per match of the raw match list."""
+    return pd.DataFrame(
+        [
+            {
+                "source": SOURCE,
+                "match_id": str(m["match_id"]),
+                "match_date": m["match_date"],
+                "stage": m["competition_stage"]["name"],
+                "home_team_id": str(m["home_team"]["home_team_id"]),
+                "away_team_id": str(m["away_team"]["away_team_id"]),
+            }
+            for m in matches
+        ]
+    )
+
+
 def save(table: pd.DataFrame, path: Path) -> Path:
     """Write a table as Parquet; atomic, so a crash never leaves a partial file at `path`."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -230,11 +248,12 @@ def write_match(match_id: int) -> list[Path]:
 
 
 def adapt() -> None:
-    """Rebuild silver events and lineups for every match in the raw match list."""
+    """Rebuild silver events and lineups for every match in the raw match list, and the matches."""
     matches = json.loads((RAW_DIR / MATCHES).read_bytes())
     for i, m in enumerate(matches, start=1):
         paths = write_match(m["match_id"])
         print(f"[{i}/{len(matches)}]", *paths)
+    print(save(MatchSchema.validate(to_matches(matches)), MATCHES_FILE))
 
 
 if __name__ == "__main__":
