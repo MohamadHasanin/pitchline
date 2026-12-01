@@ -82,6 +82,12 @@ class LineupSchema(pa.DataFrameModel):
     # time on the pitch up to the end of extra time, stoppage time included; the penalty
     # shootout (period 5) isn't counted, as it isn't play
     minutes: Series[float] = pa.Field(ge=0)
+    # when the player came on and went off, on the same clock as events: period and seconds
+    # from its start; a stint that runs into the shootout ends at the end of extra time
+    start_period: Series[int] = pa.Field(ge=1, le=4)
+    start_seconds: Series[float] = pa.Field(ge=0)
+    end_period: Series[int] = pa.Field(ge=1, le=4)
+    end_seconds: Series[float] = pa.Field(ge=0)
 
     class Config:
         strict = True

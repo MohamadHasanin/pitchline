@@ -180,17 +180,21 @@ def position_group(position: PositionType) -> str:
 
 
 def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
-    """One row per player who played, with the position they started in, kloppy's minutes on
-    the pitch (stoppage time included) stopped at the end of extra time, and StatsBomb's
-    nickname from the raw file."""
+    """One row per player who played, with the position they started in, kloppy's time on the
+    pitch (stoppage time included) stopped at the end of extra time, and StatsBomb's nickname
+    from the raw file."""
     raw = json.loads((RAW_DIR / f"lineups/{match_id}.json").read_bytes())
     nicknames = {str(p["player_id"]): p["player_nickname"] for t in raw for p in t["lineup"]}
     rows = []
     for played in dataset.aggregate("minutes_played"):
         player, seconds = played.player, played.duration.total_seconds()
         start = next(v for v in player.positions.items.values() if v is not None)  # first role
-        if played.end_time.period.id == SHOOTOUT:  # take off the time spent in the shootout
-            seconds -= played.end_time.timestamp.total_seconds()
+        on, off = played.start_time, played.end_time
+        off_period, off_seconds = off.period, off.timestamp.total_seconds()
+        if off_period.id == SHOOTOUT:  # take off the shootout: end at the end of extra time
+            seconds -= off_seconds
+            off_period = off_period.prev_period
+            off_seconds = (off_period.end_timestamp - off_period.start_timestamp).total_seconds()
         rows.append(
             {
                 "source": SOURCE,
@@ -205,6 +209,10 @@ def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
                 "position": start.long_name,
                 "position_group": position_group(start),
                 "minutes": seconds / 60,
+                "start_period": on.period.id,
+                "start_seconds": on.timestamp.total_seconds(),
+                "end_period": off_period.id,
+                "end_seconds": off_seconds,
             }
         )
     return pd.DataFrame(rows)

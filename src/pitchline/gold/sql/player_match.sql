@@ -34,12 +34,32 @@ totals AS (
         count(*) FILTER (type_name = 'tackle') AS tackles,
         count(*) FILTER (type_name = 'interception') AS interceptions,
         count(*) FILTER (type_name = 'clearance') AS clearances,
+        -- goalkeeping: saves (smothers included), claims, punches, pick-ups
+        count(*) FILTER (type_name = 'keeper_save') AS saves,
+        count(*) FILTER (type_name = 'keeper_claim') AS claims,
+        count(*) FILTER (type_name = 'keeper_punch') AS punches,
+        count(*) FILTER (type_name = 'keeper_pick_up') AS pick_ups,
         sum(xt) AS xt,
         sum(offensive_value) AS offensive_vaep,
         sum(defensive_value) AS defensive_vaep,
         sum(vaep_value) AS vaep
     FROM acts
     GROUP BY game_id, player_id
+),
+conceded AS (  -- goals from the opponent's shots while the player was on the pitch
+    SELECT l.match_id AS game_id, l.player_id, count(*) AS goals_conceded
+    FROM lineups AS l
+    JOIN acts AS g
+        ON g.game_id = l.match_id
+        AND g.team_id <> l.team_id
+        AND g.is_shot
+        AND g.result_name = 'success'  -- own goals aren't counted: no save was possible
+        -- on or after coming on, and on or before going off (period, then seconds)
+        AND (g.period_id > l.start_period
+            OR (g.period_id = l.start_period AND g.time_seconds >= l.start_seconds))
+        AND (g.period_id < l.end_period
+            OR (g.period_id = l.end_period AND g.time_seconds <= l.end_seconds))
+    GROUP BY l.match_id, l.player_id
 )
 SELECT
     l.match_id AS game_id,
@@ -62,10 +82,16 @@ SELECT
     coalesce(t.tackles, 0) AS tackles,
     coalesce(t.interceptions, 0) AS interceptions,
     coalesce(t.clearances, 0) AS clearances,
+    coalesce(t.saves, 0) AS saves,
+    coalesce(t.claims, 0) AS claims,
+    coalesce(t.punches, 0) AS punches,
+    coalesce(t.pick_ups, 0) AS pick_ups,
+    coalesce(c.goals_conceded, 0) AS goals_conceded,
     coalesce(t.xt, 0) AS xt,
     coalesce(t.offensive_vaep, 0) AS offensive_vaep,
     coalesce(t.defensive_vaep, 0) AS defensive_vaep,
     coalesce(t.vaep, 0) AS vaep
 FROM lineups AS l
 LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
+LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
 ORDER BY game_id, team_id, starter DESC, minutes DESC
