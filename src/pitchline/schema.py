@@ -62,3 +62,25 @@ class EventSchema(pa.DataFrameModel):
         strict = True  # reject columns not defined above
         coerce = True  # convert to the declared types (e.g. int IDs to str); fail if impossible
         unique = ["source", "match_id", "event_id"]  # one row per event
+
+
+class LineupSchema(pa.DataFrameModel):
+    """One row per player who played in a match, from any provider."""
+
+    source: Series[str]
+    match_id: Series[str]
+    team_id: Series[str]
+    team_name: Series[str]
+    player_id: Series[str]
+    player_name: Series[str]  # full name
+    player_nickname: Series[str] = pa.Field(nullable=True)  # the provider's short name, if any
+    jersey_number: Series[pd.Int64Dtype] = pa.Field(ge=0, nullable=True)
+    starter: Series[bool]
+    # time on the pitch up to the end of extra time, stoppage time included; the penalty
+    # shootout (period 5) isn't counted, as it isn't play
+    minutes: Series[float] = pa.Field(ge=0)
+
+    class Config:
+        strict = True
+        coerce = True
+        unique = ["source", "match_id", "player_id"]

@@ -1,4 +1,5 @@
-"""Convert raw StatsBomb files into canonical events (data/silver), validated by EventSchema."""
+"""Convert raw StatsBomb files into canonical silver tables: events (EventSchema) and lineups
+(LineupSchema), one Parquet file per match each."""
 
 import json
 from pathlib import Path
@@ -24,10 +25,12 @@ from kloppy.domain import (
 )
 
 from pitchline.ingest.statsbomb import MATCHES, RAW_DIR
-from pitchline.schema import PITCH_LENGTH, PITCH_WIDTH, EventSchema
+from pitchline.schema import PITCH_LENGTH, PITCH_WIDTH, EventSchema, LineupSchema
 
 SOURCE = "statsbomb"
 SILVER_DIR = Path("data/silver/events") / SOURCE
+LINEUPS_DIR = Path("data/silver/lineups") / SOURCE
+SHOOTOUT = 5  # period id of the penalty shootout
 
 # The canonical pitch frame from schema.py, in the form kloppy's transform() expects.
 PITCH = MetricPitchDimensions(
@@ -165,23 +168,59 @@ def to_canonical(dataset: EventDataset, match_id: int) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def write_match(match_id: int) -> Path:
-    """Convert one match, validate it against EventSchema, and write it as Parquet."""
-    events = EventSchema.validate(to_canonical(load_match(match_id), match_id))
-    path = SILVER_DIR / f"{match_id}.parquet"
+def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
+    """One row per player who played, with kloppy's minutes on the pitch (stoppage time
+    included) stopped at the end of extra time, and StatsBomb's nickname from the raw file."""
+    raw = json.loads((RAW_DIR / f"lineups/{match_id}.json").read_bytes())
+    nicknames = {str(p["player_id"]): p["player_nickname"] for t in raw for p in t["lineup"]}
+    rows = []
+    for played in dataset.aggregate("minutes_played"):
+        player, seconds = played.player, played.duration.total_seconds()
+        if played.end_time.period.id == SHOOTOUT:  # take off the time spent in the shootout
+            seconds -= played.end_time.timestamp.total_seconds()
+        rows.append(
+            {
+                "source": SOURCE,
+                "match_id": str(match_id),
+                "team_id": player.team.team_id,
+                "team_name": player.team.name,
+                "player_id": player.player_id,
+                "player_name": player.name,
+                "player_nickname": nicknames.get(player.player_id),
+                "jersey_number": player.jersey_no,
+                "starter": player.starting,
+                "minutes": seconds / 60,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def save(table: pd.DataFrame, path: Path) -> Path:
+    """Write a table as Parquet; atomic, so a crash never leaves a partial file at `path`."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    events.to_parquet(tmp, index=False)
-    tmp.replace(path)  # atomic: a crash never leaves a partial file at `path`
+    table.to_parquet(tmp, index=False)
+    tmp.replace(path)
     return path
 
 
+def write_match(match_id: int) -> list[Path]:
+    """Convert one match, validate its events and lineups, and write them as Parquet."""
+    dataset = load_match(match_id)
+    events = EventSchema.validate(to_canonical(dataset, match_id))
+    lineups = LineupSchema.validate(to_lineups(dataset, match_id))
+    return [
+        save(events, SILVER_DIR / f"{match_id}.parquet"),
+        save(lineups, LINEUPS_DIR / f"{match_id}.parquet"),
+    ]
+
+
 def adapt() -> None:
-    """Rebuild silver events for every match in the raw match list."""
+    """Rebuild silver events and lineups for every match in the raw match list."""
     matches = json.loads((RAW_DIR / MATCHES).read_bytes())
     for i, m in enumerate(matches, start=1):
-        path = write_match(m["match_id"])
-        print(f"[{i}/{len(matches)}] {path}")
+        paths = write_match(m["match_id"])
+        print(f"[{i}/{len(matches)}]", *paths)
 
 
 if __name__ == "__main__":
