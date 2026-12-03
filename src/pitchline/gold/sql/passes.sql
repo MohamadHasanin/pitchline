@@ -23,7 +23,17 @@ passes AS (
         'corner_short', 'corner_crossed', 'goalkick'
     )
 ),
-teams AS (SELECT DISTINCT match_id, team_id, team_name FROM lineups)
+teams AS (SELECT DISTINCT match_id, team_id, team_name FROM lineups),
+assists AS (  -- StatsBomb's assist flag on the pass: 'goal' or 'shot'
+    SELECT match_id, event_id, json_extract_string(extra, '$.assist') AS assist
+    FROM events
+    WHERE event_type = 'pass'
+),
+set_up AS (  -- the xG of the shot each key pass set up (each shot names its key pass)
+    SELECT match_id, json_extract_string(extra, '$.key_pass_id') AS event_id, xg
+    FROM events
+    WHERE event_type = 'shot' AND json_extract_string(extra, '$.key_pass_id') IS NOT NULL
+)
 SELECT
     s.game_id,
     s.action_id,
@@ -56,8 +66,13 @@ SELECT
     -- has negative xT itself; 0 when the possession ends with the pass
     coalesce(s.xt_following, 0) AS xt_following,
     s.vaep_value AS vaep,
+    coalesce(a.assist = 'goal', false) AS is_assist,  -- set up a goal
+    a.assist IS NOT NULL AS is_key_pass,  -- set up a shot, goals included
+    coalesce(u.xg, 0) AS xa,  -- expected assists: the xG of the shot it set up
     s.possession_id
 FROM passes AS s
 JOIN teams AS t ON t.match_id = s.game_id AND t.team_id = s.team_id
 LEFT JOIN lineups AS p ON p.match_id = s.game_id AND p.player_id = s.player_id
+LEFT JOIN assists AS a ON a.match_id = s.game_id AND a.event_id = s.original_event_id
+LEFT JOIN set_up AS u ON u.match_id = s.game_id AND u.event_id = s.original_event_id
 ORDER BY s.game_id, s.action_id

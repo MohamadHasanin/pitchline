@@ -111,6 +111,15 @@ def extra(event: Event, event_id: str) -> str:
         fields["type"] = raw["type"]["name"]
         if raw.get("under_pressure"):
             fields["under_pressure"] = True
+        # StatsBomb's assists: the pass right before a goal ("goal") or another shot ("shot"),
+        # and on each shot the id of the pass that set it up (none for e.g. penalties)
+        passed = raw.get("pass") or {}
+        if passed.get("goal_assist"):
+            fields["assist"] = "goal"
+        elif passed.get("shot_assist"):
+            fields["assist"] = "shot"
+        if key_pass := (raw.get("shot") or {}).get("key_pass_id"):
+            fields["key_pass_id"] = key_pass
     if event.result is not None:
         fields["result"] = event.result.name.lower()
     if card := getattr(event, "card_type", None):  # only on card events
