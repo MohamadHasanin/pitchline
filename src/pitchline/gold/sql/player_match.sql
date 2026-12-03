@@ -100,6 +100,9 @@ totals AS (
         count(*) FILTER (type_name = 'tackle') AS tackles,
         count(*) FILTER (type_name = 'interception') AS interceptions,
         count(*) FILTER (type_name = 'clearance') AS clearances,
+        count(*) FILTER (type_name = 'foul') AS fouls_committed,
+        -- miscontrols; SPADL also files own goals as bad touches, which aren't counted here
+        count(*) FILTER (type_name = 'bad_touch' AND result_name <> 'owngoal') AS bad_touches,
         -- goalkeeping: saves (smothers included), claims, punches, pick-ups
         count(*) FILTER (type_name = 'keeper_save') AS saves,
         count(*) FILTER (type_name = 'keeper_claim') AS claims,
@@ -181,6 +184,23 @@ cards AS (  -- the cards each player was shown
         WHERE event_type = 'card' AND period < 5
     )
     GROUP BY match_id, player_id
+),
+duties AS (  -- from events_extra: duels in the air, losing the ball, winning it back, pressing
+    SELECT
+        game_id,
+        player_id,
+        count(*) FILTER (event_type = 'aerial_duel' AND won) AS aerials_won,
+        count(*) FILTER (event_type = 'aerial_duel' AND NOT won) AS aerials_lost,
+        count(*) FILTER (event_type = 'foul_won') AS fouls_won,
+        count(*) FILTER (event_type = 'offside') AS offsides,  -- the player caught
+        count(*) FILTER (event_type = 'dispossessed') AS dispossessed,  -- tackled
+        count(*) FILTER (event_type = 'recovery') AS recoveries,
+        count(*) FILTER (event_type = 'pressure') AS pressures,
+        -- within 5 s of his team losing the ball
+        count(*) FILTER (event_type = 'pressure' AND counterpress) AS counterpressures
+    FROM events_extra
+    WHERE period_id < 5
+    GROUP BY game_id, player_id
 )
 SELECT
     l.match_id AS game_id,
@@ -233,6 +253,16 @@ SELECT
     coalesce(c.goals_conceded, 0) AS goals_conceded,
     coalesce(k.yellow_cards, 0) AS yellow_cards,
     coalesce(k.red_cards, 0) AS red_cards,
+    coalesce(d.aerials_won, 0) AS aerials_won,
+    coalesce(d.aerials_lost, 0) AS aerials_lost,
+    coalesce(t.fouls_committed, 0) AS fouls_committed,
+    coalesce(d.fouls_won, 0) AS fouls_won,
+    coalesce(d.offsides, 0) AS offsides,
+    coalesce(t.bad_touches, 0) AS bad_touches,
+    coalesce(d.dispossessed, 0) AS dispossessed,
+    coalesce(d.recoveries, 0) AS recoveries,
+    coalesce(d.pressures, 0) AS pressures,
+    coalesce(d.counterpressures, 0) AS counterpressures,
     coalesce(t.xt, 0) AS xt,
     coalesce(t.offensive_vaep, 0) AS offensive_vaep,
     coalesce(t.defensive_vaep, 0) AS defensive_vaep,
@@ -242,4 +272,5 @@ LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
 LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
 LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
 LEFT JOIN cards AS k ON k.game_id = l.match_id AND k.player_id = l.player_id
-ORDER BY game_id, team_id, starter DESC, minutes DESC
+LEFT JOIN duties AS d ON d.game_id = l.match_id AND d.player_id = l.player_id
+ORDER BY game_id, team_id, starter DESC, minutes DESC, player_id

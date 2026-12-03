@@ -53,6 +53,16 @@ def run_player_match() -> pd.DataFrame:
             "extra": ["{}"] * 6 + ['{"card": "first_yellow"}'],  # p1 is booked
         }
     )
+    events_extra = pd.DataFrame(  # p4 counter-presses and is fouled
+        {
+            "game_id": "g",
+            "period_id": 1,
+            "player_id": "p4",
+            "event_type": ["pressure", "foul_won"],
+            "won": None,
+            "counterpress": [True, False],
+        }
+    )
     lineups = pd.DataFrame(
         {
             "match_id": "g",
@@ -72,7 +82,8 @@ def run_player_match() -> pd.DataFrame:
         }
     )
     con = duckdb.connect()
-    for name, table in (("actions", actions), ("events", events), ("lineups", lineups)):
+    tables = {"actions": actions, "events": events, "events_extra": events_extra}
+    for name, table in {**tables, "lineups": lineups}.items():
         con.register(name, table)
     query = (SQL_DIR / "player_match.sql").read_text()
     return con.execute(query).df().set_index("player_id")
@@ -97,3 +108,8 @@ def test_cards_go_to_the_booked_player():
     players = run_player_match()
     assert players.loc["p1", ["yellow_cards", "red_cards"]].tolist() == [1, 0]
     assert players.drop(index="p1")[["yellow_cards", "red_cards"]].eq(0).all().all()
+
+
+def test_pressures_and_fouls_won_come_from_events_extra():
+    p4 = run_player_match().loc["p4"]
+    assert (p4["pressures"], p4["counterpressures"], p4["fouls_won"]) == (1, 1, 1)
