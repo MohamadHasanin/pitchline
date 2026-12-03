@@ -8,6 +8,7 @@ import pandas as pd
 from kloppy import statsbomb
 from kloppy.domain import (
     BodyPartQualifier,
+    CardType,
     Dimension,
     DuelQualifier,
     DuelType,
@@ -33,6 +34,7 @@ SILVER_DIR = Path("data/silver/events") / SOURCE
 LINEUPS_DIR = Path("data/silver/lineups") / SOURCE
 MATCHES_FILE = Path("data/silver/matches") / f"{SOURCE}.parquet"
 SHOOTOUT = 5  # period id of the penalty shootout
+SENT_OFF = (CardType.SECOND_YELLOW, CardType.RED)
 
 # The canonical pitch frame from schema.py, in the form kloppy's transform() expects.
 PITCH = MetricPitchDimensions(
@@ -106,11 +108,25 @@ def extra(event: Event, event_id: str) -> str:
     """StatsBomb-only fields as JSON; derived events (ids like "out-<id>", "card-<id>") carry
     their source event's raw data, so they don't repeat its type."""
     raw = event.raw_event
-    fields = {}
+    # how the phase of play started, e.g. from_corner, from_throw_in, regular_play
+    fields = {"play_pattern": raw["play_pattern"]["name"].lower().replace(" ", "_")}
     if event_id == raw["id"]:
         fields["type"] = raw["type"]["name"]
         if raw.get("under_pressure"):
             fields["under_pressure"] = True
+        if raw.get("counterpress"):  # within 5 s of the team losing the ball
+            fields["counterpress"] = True
+        # StatsBomb's assists: the pass right before a goal ("goal") or another shot ("shot"),
+        # and on each shot the id of the pass that set it up (none for e.g. penalties)
+        passed = raw.get("pass") or {}
+        if passed.get("goal_assist"):
+            fields["assist"] = "goal"
+        elif passed.get("shot_assist"):
+            fields["assist"] = "shot"
+        if (passed.get("outcome") or {}).get("name") == "Pass Offside":  # who was caught
+            fields["offside_player_id"] = str(passed["recipient"]["id"])
+        if key_pass := (raw.get("shot") or {}).get("key_pass_id"):
+            fields["key_pass_id"] = key_pass
     if event.result is not None:
         fields["result"] = event.result.name.lower()
     if card := getattr(event, "card_type", None):  # only on card events
@@ -179,22 +195,43 @@ def position_group(position: PositionType) -> str:
         return "Defender"
 
 
+def period_length(period) -> float:
+    """Seconds played in a period, stoppage time included."""
+    return (period.end_timestamp - period.start_timestamp).total_seconds()
+
+
+def sendings_off(dataset: EventDataset) -> dict[str, tuple[int, float]]:
+    """When each sent-off player (second yellow or red) left the pitch: (period, seconds)."""
+    off = {}
+    for e in dataset.events:
+        if e.event_type == EventType.CARD and e.player and e.card_type in SENT_OFF:
+            off.setdefault(e.player.player_id, (e.period.id, e.timestamp.total_seconds()))
+    return off
+
+
 def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
-    """One row per player who played, with the position they started in, kloppy's time on the
-    pitch (stoppage time included) stopped at the end of extra time, and StatsBomb's nickname
-    from the raw file."""
+    """One row per player who played: the position they started in, when they came on and went
+    off, and the minutes in between (stoppage time included), with StatsBomb's nickname from
+    the raw file. A stint ends at the end of extra time (the shootout isn't play), or when the
+    player was sent off: StatsBomb's lineups list a sent-off player on until the final whistle."""
     raw = json.loads((RAW_DIR / f"lineups/{match_id}.json").read_bytes())
     nicknames = {str(p["player_id"]): p["player_nickname"] for t in raw for p in t["lineup"]}
+    periods = {p.id: p for p in dataset.metadata.periods}
+    sent_off = sendings_off(dataset)
     rows = []
     for played in dataset.aggregate("minutes_played"):
-        player, seconds = played.player, played.duration.total_seconds()
+        player = played.player
         start = next(v for v in player.positions.items.values() if v is not None)  # first role
-        on, off = played.start_time, played.end_time
-        off_period, off_seconds = off.period, off.timestamp.total_seconds()
-        if off_period.id == SHOOTOUT:  # take off the shootout: end at the end of extra time
-            seconds -= off_seconds
-            off_period = off_period.prev_period
-            off_seconds = (off_period.end_timestamp - off_period.start_timestamp).total_seconds()
+        on = (played.start_time.period.id, played.start_time.timestamp.total_seconds())
+        off = (played.end_time.period.id, played.end_time.timestamp.total_seconds())
+        if off[0] == SHOOTOUT:
+            off = (SHOOTOUT - 1, period_length(periods[SHOOTOUT - 1]))
+        if player.player_id in sent_off:
+            off = min(off, sent_off[player.player_id])
+        seconds = sum(  # on to off, period by period
+            (off[1] if p == off[0] else period_length(periods[p])) - (on[1] if p == on[0] else 0)
+            for p in range(on[0], off[0] + 1)
+        )
         rows.append(
             {
                 "source": SOURCE,
@@ -209,10 +246,10 @@ def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
                 "position": start.long_name,
                 "position_group": position_group(start),
                 "minutes": seconds / 60,
-                "start_period": on.period.id,
-                "start_seconds": on.timestamp.total_seconds(),
-                "end_period": off_period.id,
-                "end_seconds": off_seconds,
+                "start_period": on[0],
+                "start_seconds": on[1],
+                "end_period": off[0],
+                "end_seconds": off[1],
             }
         )
     return pd.DataFrame(rows)

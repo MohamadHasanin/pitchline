@@ -23,7 +23,17 @@ passes AS (
         'corner_short', 'corner_crossed', 'goalkick'
     )
 ),
-teams AS (SELECT DISTINCT match_id, team_id, team_name FROM lineups)
+teams AS (SELECT DISTINCT match_id, team_id, team_name FROM lineups),
+assists AS (  -- StatsBomb's assist flag on the pass: 'goal' or 'shot'
+    SELECT match_id, event_id, json_extract_string(extra, '$.assist') AS assist
+    FROM events
+    WHERE event_type = 'pass'
+),
+set_up AS (  -- the xG of the shot each key pass set up (each shot names its key pass)
+    SELECT match_id, json_extract_string(extra, '$.key_pass_id') AS event_id, xg
+    FROM events
+    WHERE event_type = 'shot' AND json_extract_string(extra, '$.key_pass_id') IS NOT NULL
+)
 SELECT
     s.game_id,
     s.action_id,
@@ -51,13 +61,24 @@ SELECT
     s.result_name AS result,  -- success, fail or offside
     s.result_name = 'success' AS is_complete,
     s.end_to_goal <= 0.75 * s.start_to_goal AS is_progressive,  -- at least 25% closer to goal
+    -- final third: the last 35 m (x >= 70); box: the opponent's penalty area,
+    -- 16.5 m deep and 40.32 m wide (x >= 88.5, 13.84 <= y <= 54.16)
+    s.start_x < 70 AND s.end_x >= 70 AS into_final_third,
+    NOT (s.start_x >= 88.5 AND s.start_y BETWEEN 13.84 AND 54.16)
+        AND (s.end_x >= 88.5 AND s.end_y BETWEEN 13.84 AND 54.16) AS into_box,
+    sqrt(power(s.end_x - s.start_x, 2) + power(s.end_y - s.start_y, 2)) >= 32 AS is_long_ball,
     s.xt,
     -- what the team did next: credits e.g. a back pass that sets up a forward move, which
     -- has negative xT itself; 0 when the possession ends with the pass
     coalesce(s.xt_following, 0) AS xt_following,
     s.vaep_value AS vaep,
+    coalesce(a.assist = 'goal', false) AS is_assist,  -- set up a goal
+    a.assist IS NOT NULL AS is_key_pass,  -- set up a shot, goals included
+    coalesce(u.xg, 0) AS xa,  -- expected assists: the xG of the shot it set up
     s.possession_id
 FROM passes AS s
 JOIN teams AS t ON t.match_id = s.game_id AND t.team_id = s.team_id
 LEFT JOIN lineups AS p ON p.match_id = s.game_id AND p.player_id = s.player_id
+LEFT JOIN assists AS a ON a.match_id = s.game_id AND a.event_id = s.original_event_id
+LEFT JOIN set_up AS u ON u.match_id = s.game_id AND u.event_id = s.original_event_id
 ORDER BY s.game_id, s.action_id
