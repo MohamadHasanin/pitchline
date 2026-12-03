@@ -108,11 +108,14 @@ def extra(event: Event, event_id: str) -> str:
     """StatsBomb-only fields as JSON; derived events (ids like "out-<id>", "card-<id>") carry
     their source event's raw data, so they don't repeat its type."""
     raw = event.raw_event
-    fields = {}
+    # how the phase of play started, e.g. from_corner, from_throw_in, regular_play
+    fields = {"play_pattern": raw["play_pattern"]["name"].lower().replace(" ", "_")}
     if event_id == raw["id"]:
         fields["type"] = raw["type"]["name"]
         if raw.get("under_pressure"):
             fields["under_pressure"] = True
+        if raw.get("counterpress"):  # within 5 s of the team losing the ball
+            fields["counterpress"] = True
         # StatsBomb's assists: the pass right before a goal ("goal") or another shot ("shot"),
         # and on each shot the id of the pass that set it up (none for e.g. penalties)
         passed = raw.get("pass") or {}
@@ -120,6 +123,8 @@ def extra(event: Event, event_id: str) -> str:
             fields["assist"] = "goal"
         elif passed.get("shot_assist"):
             fields["assist"] = "shot"
+        if (passed.get("outcome") or {}).get("name") == "Pass Offside":  # who was caught
+            fields["offside_player_id"] = str(passed["recipient"]["id"])
         if key_pass := (raw.get("shot") or {}).get("key_pass_id"):
             fields["key_pass_id"] = key_pass
     if event.result is not None:
