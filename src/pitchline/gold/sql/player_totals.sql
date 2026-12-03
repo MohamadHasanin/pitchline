@@ -133,6 +133,20 @@ chains AS (  -- xG chain: all of them; buildup: not those where he only finished
         ON x.game_id = i.game_id AND x.possession_id = i.possession_id AND x.team_id = i.team_id
     GROUP BY i.game_id, i.player_id
 ),
+cards AS (  -- the cards each player was shown, as in player_match.sql
+    SELECT
+        match_id AS game_id,
+        player_id,
+        -- every yellow shown, a second yellow included; every sending-off, straight or not
+        count(*) FILTER (card IN ('first_yellow', 'second_yellow')) AS yellow_cards,
+        count(*) FILTER (card IN ('red', 'second_yellow')) AS red_cards
+    FROM (
+        SELECT *, json_extract_string(extra, '$.card') AS card
+        FROM events
+        WHERE event_type = 'card' AND period < 5
+    )
+    GROUP BY match_id, player_id
+),
 shares AS (  -- each team's share of the time either team had the ball, as in team_match.sql
     SELECT
         game_id,
@@ -157,12 +171,15 @@ per_match AS (  -- every appearance, with the match's adjustment factors
         t.* EXCLUDE (game_id, player_id),
         c.goals_conceded,
         ch.xg_chain,
-        ch.xg_buildup
+        ch.xg_buildup,
+        k.yellow_cards,
+        k.red_cards
     FROM lineups AS l
     JOIN shares AS s ON s.game_id = l.match_id AND s.team_id = l.team_id
     LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
     LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
     LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
+    LEFT JOIN cards AS k ON k.game_id = l.match_id AND k.player_id = l.player_id
 ),
 positions AS (  -- the position group a player spent most minutes in
     SELECT player_id, arg_max(position_group, group_minutes) AS position_group
@@ -205,6 +222,8 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         coalesce(sum(punches), 0)::BIGINT AS punches,
         coalesce(sum(pick_ups), 0)::BIGINT AS pick_ups,
         coalesce(sum(goals_conceded), 0)::BIGINT AS goals_conceded,
+        coalesce(sum(yellow_cards), 0)::BIGINT AS yellow_cards,
+        coalesce(sum(red_cards), 0)::BIGINT AS red_cards,
         coalesce(sum(goals * attack_factor), 0) AS goals_padj,
         coalesce(sum(xg * attack_factor), 0) AS xg_padj,
         coalesce(sum(shots * attack_factor), 0) AS shots_padj,
@@ -255,6 +274,8 @@ SELECT
     p.punches,
     p.pick_ups,
     p.goals_conceded,  -- from shots, while on the pitch
+    p.yellow_cards,  -- second yellows included
+    p.red_cards,  -- straight reds and second yellows
     -- share of shots on target faced that were saved; goalkeepers only
     CASE WHEN pos.position_group = 'Goalkeeper'
         THEN p.saves / nullif(p.saves + p.goals_conceded, 0) END AS save_pct,

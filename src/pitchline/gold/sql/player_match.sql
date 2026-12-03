@@ -130,6 +130,20 @@ chains AS (  -- xG chain: all of them; buildup: not those where he only finished
     JOIN possession_xg AS x
         ON x.game_id = i.game_id AND x.possession_id = i.possession_id AND x.team_id = i.team_id
     GROUP BY i.game_id, i.player_id
+),
+cards AS (  -- the cards each player was shown
+    SELECT
+        match_id AS game_id,
+        player_id,
+        -- every yellow shown, a second yellow included; every sending-off, straight or not
+        count(*) FILTER (card IN ('first_yellow', 'second_yellow')) AS yellow_cards,
+        count(*) FILTER (card IN ('red', 'second_yellow')) AS red_cards
+    FROM (
+        SELECT *, json_extract_string(extra, '$.card') AS card
+        FROM events
+        WHERE event_type = 'card' AND period < 5
+    )
+    GROUP BY match_id, player_id
 )
 SELECT
     l.match_id AS game_id,
@@ -163,6 +177,8 @@ SELECT
     coalesce(t.punches, 0) AS punches,
     coalesce(t.pick_ups, 0) AS pick_ups,
     coalesce(c.goals_conceded, 0) AS goals_conceded,
+    coalesce(k.yellow_cards, 0) AS yellow_cards,
+    coalesce(k.red_cards, 0) AS red_cards,
     coalesce(t.xt, 0) AS xt,
     coalesce(t.offensive_vaep, 0) AS offensive_vaep,
     coalesce(t.defensive_vaep, 0) AS defensive_vaep,
@@ -171,4 +187,5 @@ FROM lineups AS l
 LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
 LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
 LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
+LEFT JOIN cards AS k ON k.game_id = l.match_id AND k.player_id = l.player_id
 ORDER BY game_id, team_id, starter DESC, minutes DESC

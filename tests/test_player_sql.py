@@ -43,7 +43,15 @@ def run_player_match() -> pd.DataFrame:
         }
     )
     events = pd.DataFrame(
-        {"match_id": "g", "event_id": actions["original_event_id"], "xg": [None] * 5 + [0.3]}
+        {
+            "match_id": "g",
+            "event_id": [*actions["original_event_id"], "c1"],
+            "event_type": ["carry", "pass", "carry", "pass", "carry", "shot", "card"],
+            "period": 1,
+            "player_id": [*actions["player_id"], "p1"],
+            "xg": [None] * 5 + [0.3, None],
+            "extra": ["{}"] * 6 + ['{"card": "first_yellow"}'],  # p1 is booked
+        }
     )
     lineups = pd.DataFrame(
         {
@@ -83,3 +91,9 @@ def run_player_match() -> pd.DataFrame:
 def test_xg_chain_and_buildup(player, chain, buildup):
     row = run_player_match().loc[player]
     assert (row["xg_chain"], row["xg_buildup"]) == pytest.approx((chain, buildup))
+
+
+def test_cards_go_to_the_booked_player():
+    players = run_player_match()
+    assert players.loc["p1", ["yellow_cards", "red_cards"]].tolist() == [1, 0]
+    assert players.drop(index="p1")[["yellow_cards", "red_cards"]].eq(0).all().all()

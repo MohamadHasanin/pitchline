@@ -48,6 +48,20 @@ spells AS (  -- the team's possessions with at least one action of its own
     FROM possessions
     WHERE period_id < 5 AND n_actions > 0
     GROUP BY game_id, team_id
+),
+cards AS (  -- every card shown to the team, players on the bench included
+    SELECT
+        match_id AS game_id,
+        team_id,
+        -- every yellow shown, a second yellow included; every sending-off, straight or not
+        count(*) FILTER (card IN ('first_yellow', 'second_yellow')) AS yellow_cards,
+        count(*) FILTER (card IN ('red', 'second_yellow')) AS red_cards
+    FROM (
+        SELECT *, json_extract_string(extra, '$.card') AS card
+        FROM events
+        WHERE event_type = 'card' AND period < 5
+    )
+    GROUP BY match_id, team_id
 )
 SELECT
     s.game_id,
@@ -68,6 +82,8 @@ SELECT
     us.xg AS xg_for,
     them.xg AS xg_against,
     us.shots,
+    coalesce(k.yellow_cards, 0) AS yellow_cards,
+    coalesce(k.red_cards, 0) AS red_cards,
     p.possessions,
     p.possession_seconds / (p.possession_seconds + q.possession_seconds) AS possession_share,
     p.possessions_ending_in_shot,
@@ -82,4 +98,5 @@ JOIN totals AS us ON us.game_id = s.game_id AND us.team_id = s.team_id
 JOIN totals AS them ON them.game_id = s.game_id AND them.team_id = s.opponent_id
 JOIN spells AS p ON p.game_id = s.game_id AND p.team_id = s.team_id
 JOIN spells AS q ON q.game_id = s.game_id AND q.team_id = s.opponent_id
+LEFT JOIN cards AS k ON k.game_id = s.game_id AND k.team_id = s.team_id
 ORDER BY s.match_date, s.game_id, s.is_home DESC
