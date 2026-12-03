@@ -61,6 +61,12 @@ SELECT
     s.result_name AS result,  -- success, fail or offside
     s.result_name = 'success' AS is_complete,
     s.end_to_goal <= 0.75 * s.start_to_goal AS is_progressive,  -- at least 25% closer to goal
+    -- final third: the last 35 m (x >= 70); box: the opponent's penalty area,
+    -- 16.5 m deep and 40.32 m wide (x >= 88.5, 13.84 <= y <= 54.16)
+    s.start_x < 70 AND s.end_x >= 70 AS into_final_third,
+    NOT (s.start_x >= 88.5 AND s.start_y BETWEEN 13.84 AND 54.16)
+        AND (s.end_x >= 88.5 AND s.end_y BETWEEN 13.84 AND 54.16) AS into_box,
+    sqrt(power(s.end_x - s.start_x, 2) + power(s.end_y - s.start_y, 2)) >= 32 AS is_long_ball,
     s.xt,
     -- what the team did next: credits e.g. a back pass that sets up a forward move, which
     -- has negative xT itself; 0 when the possession ends with the pass
