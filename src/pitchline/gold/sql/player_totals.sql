@@ -12,6 +12,8 @@ acts AS (  -- as in player_match.sql
     SELECT
         a.*,
         e.xg,  -- StatsBomb's, on shots only
+        json_extract_string(e.extra, '$.assist') AS assist,  -- StatsBomb's: 'goal' or 'shot'
+        u.xa,  -- the xG of the shot this pass set up, as in passes.sql
         a.type_name IN (
             'pass', 'cross', 'throw_in', 'freekick_short', 'freekick_crossed',
             'corner_short', 'corner_crossed', 'goalkick'
@@ -45,6 +47,11 @@ acts AS (  -- as in player_match.sql
         ) AS is_key_pass
     FROM actions AS a
     LEFT JOIN events AS e ON e.match_id = a.game_id AND e.event_id = a.original_event_id
+    LEFT JOIN (  -- each shot names the pass that set it up
+        SELECT match_id, json_extract_string(extra, '$.key_pass_id') AS pass_id, xg AS xa
+        FROM events
+        WHERE event_type = 'shot' AND json_extract_string(extra, '$.key_pass_id') IS NOT NULL
+    ) AS u ON u.match_id = a.game_id AND u.pass_id = a.original_event_id
     WHERE a.period_id < 5
     WINDOW team_moves AS (PARTITION BY a.game_id, a.possession_id, a.team_id ORDER BY a.action_id)
 ),
@@ -54,6 +61,9 @@ totals AS (  -- per player per match, as in player_match.sql
         player_id,
         count(*) FILTER (is_shot AND result_name = 'success') AS goals,
         coalesce(sum(xg) FILTER (is_shot), 0) AS xg,
+        count(*) FILTER (assist = 'goal') AS assists,
+        count(*) FILTER (assist IS NOT NULL) AS key_passes,  -- set up a shot, goals included
+        coalesce(sum(xa), 0) AS xa,
         count(*) FILTER (is_shot) AS shots,
         count(*) FILTER (is_pass) AS passes,
         count(*) FILTER (is_pass AND result_name = 'success') AS passes_completed,
@@ -201,6 +211,9 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         sum(minutes) AS minutes,
         coalesce(sum(goals), 0)::BIGINT AS goals,
         coalesce(sum(xg), 0) AS xg,
+        coalesce(sum(assists), 0)::BIGINT AS assists,
+        coalesce(sum(key_passes), 0)::BIGINT AS key_passes,
+        coalesce(sum(xa), 0) AS xa,
         coalesce(sum(xg_chain), 0) AS xg_chain,
         coalesce(sum(xg_buildup), 0) AS xg_buildup,
         coalesce(sum(shots), 0)::BIGINT AS shots,
@@ -248,6 +261,9 @@ SELECT
     -- raw totals
     p.goals,
     p.xg,
+    p.assists,
+    p.key_passes,
+    p.xa,  -- expected assists
     p.xg_chain,  -- xG of the team's possessions he took part in
     p.xg_buildup,  -- same, without those where he only finished or set up the shot
     p.shots,
@@ -282,6 +298,9 @@ SELECT
     -- per 90 minutes
     p.goals / p.minutes * 90 AS goals_p90,
     p.xg / p.minutes * 90 AS xg_p90,
+    p.assists / p.minutes * 90 AS assists_p90,
+    p.key_passes / p.minutes * 90 AS key_passes_p90,
+    p.xa / p.minutes * 90 AS xa_p90,
     p.xg_chain / p.minutes * 90 AS xg_chain_p90,
     p.xg_buildup / p.minutes * 90 AS xg_buildup_p90,
     p.shots / p.minutes * 90 AS shots_p90,

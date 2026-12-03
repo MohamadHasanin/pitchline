@@ -6,6 +6,8 @@ WITH acts AS (
     SELECT
         a.*,
         e.xg,  -- StatsBomb's, on shots only
+        json_extract_string(e.extra, '$.assist') AS assist,  -- StatsBomb's: 'goal' or 'shot'
+        u.xa,  -- the xG of the shot this pass set up, as in passes.sql
         a.type_name IN (
             'pass', 'cross', 'throw_in', 'freekick_short', 'freekick_crossed',
             'corner_short', 'corner_crossed', 'goalkick'
@@ -39,6 +41,11 @@ WITH acts AS (
         ) AS is_key_pass
     FROM actions AS a
     LEFT JOIN events AS e ON e.match_id = a.game_id AND e.event_id = a.original_event_id
+    LEFT JOIN (  -- each shot names the pass that set it up
+        SELECT match_id, json_extract_string(extra, '$.key_pass_id') AS pass_id, xg AS xa
+        FROM events
+        WHERE event_type = 'shot' AND json_extract_string(extra, '$.key_pass_id') IS NOT NULL
+    ) AS u ON u.match_id = a.game_id AND u.pass_id = a.original_event_id
     WHERE a.period_id < 5
     WINDOW team_moves AS (PARTITION BY a.game_id, a.possession_id, a.team_id ORDER BY a.action_id)
 ),
@@ -59,6 +66,9 @@ totals AS (
         count(*) FILTER (is_shot) AS shots,
         count(*) FILTER (is_shot AND result_name = 'success') AS goals,  -- own goals aren't
         coalesce(sum(xg) FILTER (is_shot), 0) AS xg,
+        count(*) FILTER (assist = 'goal') AS assists,
+        count(*) FILTER (assist IS NOT NULL) AS key_passes,  -- set up a shot, goals included
+        coalesce(sum(xa), 0) AS xa,
         -- defensive actions, won or lost: ground duels (tackles), interceptions, clearances
         count(*) FILTER (type_name = 'tackle') AS tackles,
         count(*) FILTER (type_name = 'interception') AS interceptions,
@@ -167,6 +177,9 @@ SELECT
     coalesce(t.shots, 0) AS shots,
     coalesce(t.goals, 0) AS goals,
     coalesce(t.xg, 0) AS xg,
+    coalesce(t.assists, 0) AS assists,
+    coalesce(t.key_passes, 0) AS key_passes,
+    coalesce(t.xa, 0) AS xa,  -- expected assists
     coalesce(ch.xg_chain, 0) AS xg_chain,  -- xG of the team's possessions he took part in
     coalesce(ch.xg_buildup, 0) AS xg_buildup,  -- same, without shot / key pass only ones
     coalesce(t.tackles, 0) AS tackles,

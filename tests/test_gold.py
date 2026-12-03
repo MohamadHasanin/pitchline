@@ -1,6 +1,9 @@
+import json
+
 import pandas as pd
 import pytest
 
+from pitchline.adapters.statsbomb import SILVER_DIR
 from pitchline.gold.run import GOLD_DIR, run
 
 TABLES = ("shots", "passes", "player_match", "player_totals", "team_match")
@@ -130,7 +133,7 @@ def test_player_totals_add_up_to_player_match(gold):
     columns = [
         "minutes", "goals", "xg", "passes", "xt", "vaep", *COUNTS, "goals_conceded",
         "backward_passes", "backward_passes_completed", "backward_xt_following",
-        "xg_chain", "xg_buildup",
+        "xg_chain", "xg_buildup", "assists", "key_passes", "xa", "yellow_cards", "red_cards",
     ]  # fmt: skip
     sums = gold["player_match"].groupby("player_id")[columns].sum()
     totals = gold["player_totals"].set_index("player_id")
@@ -213,3 +216,52 @@ def test_xg_chain_covers_the_teams_xg_and_buildup_stays_within_it(gold):
     assert (
         players.set_index(["game_id", "player_id"]).loc[own_xg.index, "xg_chain"] >= own_xg - 1e-9
     ).all()
+
+
+@pytest.fixture(scope="module")
+def events():
+    """Silver events outside the shootout, with the extra fields these tests read."""
+    events = pd.read_parquet(SILVER_DIR)
+    events = events[events["period"] < 5]
+    extra = events["extra"].map(json.loads)
+    return events.assign(
+        card=extra.map(lambda d: d.get("card")),
+        key_pass_id=extra.map(lambda d: d.get("key_pass_id")),
+    )
+
+
+def test_assists_and_key_passes_come_from_completed_passes(gold, events):
+    passes = gold["passes"]
+    assert not (passes["is_key_pass"] & ~passes["is_complete"]).any()
+    assert (passes["is_assist"] <= passes["is_key_pass"]).all()
+    assert ((passes["xa"] > 0) <= passes["is_key_pass"]).all()
+    set_up = events[(events["event_type"] == "shot") & events["key_pass_id"].notna()]
+    assert passes["xa"].sum() == pytest.approx(set_up["xg"].sum())  # each shot's xG, once
+
+
+def test_player_match_assists_agree_with_passes(gold):
+    players, passes = gold["player_match"], gold["passes"]
+    assert players["assists"].sum() == passes["is_assist"].sum()
+    assert players["key_passes"].sum() == passes["is_key_pass"].sum()
+    assert players["xa"].sum() == pytest.approx(passes["xa"].sum())
+
+
+def test_cards_count_every_yellow_and_sending_off(gold, events):
+    """Team totals hold every card, bench included; players only those who played."""
+    cards = events[events["event_type"] == "card"]
+    yellows = cards["card"].isin(["first_yellow", "second_yellow"]).sum()
+    reds = cards["card"].isin(["red", "second_yellow"]).sum()
+    teams, players = gold["team_match"], gold["player_match"]
+    assert (teams["yellow_cards"].sum(), teams["red_cards"].sum()) == (yellows, reds)
+    played = cards.set_index(["match_id", "player_id"]).index.isin(
+        players.set_index(["game_id", "player_id"]).index
+    )
+    bench = cards[~played]
+    assert (
+        teams["yellow_cards"].sum() - players["yellow_cards"].sum()
+        == bench["card"].isin(["first_yellow", "second_yellow"]).sum()
+    )
+    assert (
+        teams["red_cards"].sum() - players["red_cards"].sum()
+        == bench["card"].isin(["red", "second_yellow"]).sum()
+    )

@@ -1,3 +1,5 @@
+import json
+
 import pandas as pd
 import pytest
 
@@ -60,3 +62,33 @@ def test_matches_pass_schema_and_follow_the_match_list(matches):
         row = table.loc[str(m["match_id"])]
         assert row["home_team_id"] == str(m["home_team"]["home_team_id"])
         assert row["away_team_id"] == str(m["away_team"]["away_team_id"])
+
+
+def test_assist_flags_and_key_pass_links(match):
+    """Assist flags sit on passes; every shot's key pass is a flagged pass by the same team,
+    flagged 'goal' exactly when the shot is a goal."""
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    extra = events["extra"].map(json.loads)
+    assist = extra.map(lambda d: d.get("assist"))
+    assert set(events.loc[assist.notna(), "event_type"]) <= {"pass"}
+    shots = events[extra.map(lambda d: "key_pass_id" in d)]
+    passes = events.set_index("event_id")
+    for _, shot in shots.iterrows():
+        key = passes.loc[json.loads(shot["extra"])["key_pass_id"]]
+        assert key["team_id"] == shot["team_id"]
+        flag = json.loads(key["extra"])["assist"]
+        assert (flag == "goal") == (json.loads(shot["extra"]).get("result") == "goal")
+
+
+def test_sent_off_players_leave_the_pitch_at_their_card(match):
+    """StatsBomb lists a sent-off player on until the final whistle; silver ends his stint."""
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    lineups = pd.read_parquet(LINEUPS_DIR / f"{match['match_id']}.parquet").set_index("player_id")
+    card = events["extra"].map(lambda s: json.loads(s).get("card"))
+    sent_off = events[card.isin(["second_yellow", "red"]) & events["player_id"].isin(lineups.index)]
+    for _, c in sent_off.iterrows():
+        row = lineups.loc[c["player_id"]]
+        assert (row["end_period"], row["end_seconds"]) == (
+            c["period"],
+            pytest.approx(c["timestamp_s"]),
+        )
