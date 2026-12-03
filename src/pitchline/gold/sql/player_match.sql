@@ -16,6 +16,11 @@ WITH acts AS (
         -- progressive as in passes.sql: at least 25% closer to the goal centre (105, 34)
         sqrt(power(105 - a.end_x, 2) + power(34 - a.end_y, 2))
             <= 0.75 * sqrt(power(105 - a.start_x, 2) + power(34 - a.start_y, 2)) AS is_progressive,
+        -- as in passes.sql: final third x >= 70; the opponent's box x >= 88.5, y 13.84-54.16
+        a.start_x < 70 AND a.end_x >= 70 AS to_final_third,
+        a.start_x >= 88.5 AND a.start_y BETWEEN 13.84 AND 54.16 AS starts_in_box,
+        a.end_x >= 88.5 AND a.end_y BETWEEN 13.84 AND 54.16 AS ends_in_box,
+        sqrt(power(a.end_x - a.start_x, 2) + power(a.end_y - a.start_y, 2)) AS distance,
         -- open-play back pass, as direction = 'backward' in passes.sql (more than 5 m back)
         a.type_name IN ('pass', 'cross') AND a.end_x - a.start_x < -5 AS is_back_pass,
         -- xT of the team's next 3 actions in the possession, as xt_following in passes.sql
@@ -66,6 +71,28 @@ totals AS (
         count(*) FILTER (is_shot) AS shots,
         count(*) FILTER (is_shot AND result_name = 'success') AS goals,  -- own goals aren't
         coalesce(sum(xg) FILTER (is_shot), 0) AS xg,
+        -- without penalties (the shootout is already left out)
+        count(*) FILTER (is_shot AND type_name <> 'shot_penalty' AND result_name = 'success')
+            AS npg,
+        coalesce(sum(xg) FILTER (is_shot AND type_name <> 'shot_penalty'), 0) AS npxg,
+        count(*) FILTER (type_name = 'shot_penalty') AS penalties,
+        count(*) FILTER (type_name = 'shot_penalty' AND result_name = 'success')
+            AS penalties_scored,
+        count(*) FILTER (type_name = 'take_on') AS take_ons,
+        count(*) FILTER (type_name = 'take_on' AND result_name = 'success') AS take_ons_completed,
+        -- carries (SPADL dribbles): progressive by the passes' 25% rule, and metres covered
+        count(*) FILTER (type_name = 'dribble' AND is_progressive) AS progressive_carries,
+        coalesce(sum(distance) FILTER (type_name = 'dribble'), 0) AS carry_distance,
+        -- completed passes of every type, as in passes.sql
+        count(*) FILTER (is_pass AND result_name = 'success' AND to_final_third)
+            AS passes_into_final_third,
+        count(*) FILTER (is_pass AND result_name = 'success' AND NOT starts_in_box AND ends_in_box)
+            AS passes_into_box,
+        count(*) FILTER (type_name = 'cross' AND result_name = 'success') AS crosses_completed,
+        count(*) FILTER (is_pass AND distance >= 32) AS long_balls,
+        count(*) FILTER (is_pass AND distance >= 32 AND result_name = 'success')
+            AS long_balls_completed,
+        count(*) FILTER (starts_in_box) AS touches_in_box,  -- his actions in the opponent's box
         count(*) FILTER (assist = 'goal') AS assists,
         count(*) FILTER (assist IS NOT NULL) AS key_passes,  -- set up a shot, goals included
         coalesce(sum(xa), 0) AS xa,
@@ -177,6 +204,20 @@ SELECT
     coalesce(t.shots, 0) AS shots,
     coalesce(t.goals, 0) AS goals,
     coalesce(t.xg, 0) AS xg,
+    coalesce(t.npg, 0) AS npg,
+    coalesce(t.npxg, 0) AS npxg,
+    coalesce(t.penalties, 0) AS penalties,
+    coalesce(t.penalties_scored, 0) AS penalties_scored,
+    coalesce(t.take_ons, 0) AS take_ons,
+    coalesce(t.take_ons_completed, 0) AS take_ons_completed,
+    coalesce(t.progressive_carries, 0) AS progressive_carries,
+    coalesce(t.carry_distance, 0) AS carry_distance,  -- metres
+    coalesce(t.passes_into_final_third, 0) AS passes_into_final_third,  -- completed
+    coalesce(t.passes_into_box, 0) AS passes_into_box,  -- completed
+    coalesce(t.crosses_completed, 0) AS crosses_completed,
+    coalesce(t.long_balls, 0) AS long_balls,  -- 32 m or more
+    coalesce(t.long_balls_completed, 0) AS long_balls_completed,
+    coalesce(t.touches_in_box, 0) AS touches_in_box,
     coalesce(t.assists, 0) AS assists,
     coalesce(t.key_passes, 0) AS key_passes,
     coalesce(t.xa, 0) AS xa,  -- expected assists
