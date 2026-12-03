@@ -5,6 +5,7 @@ import pytest
 
 from pitchline.adapters.statsbomb import SILVER_DIR
 from pitchline.gold.run import GOLD_DIR, run
+from pitchline.metrics.events_extra import EventsExtraSchema
 
 TABLES = ("shots", "passes", "player_match", "player_totals", "team_match")
 SHOTS = ("shot", "shot_penalty", "shot_freekick")
@@ -13,6 +14,22 @@ PASSES = (
     "corner_short", "corner_crossed", "goalkick",
 )  # fmt: skip
 MIN_MINUTES = 180  # as in player_totals.sql
+ON_BALL = [  # player_match columns built from SPADL actions in step 8
+    "npg", "npxg", "penalties", "penalties_scored", "take_ons", "take_ons_completed",
+    "progressive_carries", "carry_distance", "passes_into_final_third", "passes_into_box",
+    "crosses_completed", "long_balls", "long_balls_completed", "touches_in_box",
+    "fouls_committed", "bad_touches",
+]  # fmt: skip
+EXTRA = {  # player_match column -> events_extra filter
+    "pressures": "event_type == 'pressure'",
+    "counterpressures": "event_type == 'pressure' and counterpress",
+    "recoveries": "event_type == 'recovery'",
+    "fouls_won": "event_type == 'foul_won'",
+    "dispossessed": "event_type == 'dispossessed'",
+    "offsides": "event_type == 'offside'",
+    "aerials_won": "event_type == 'aerial_duel' and won == True",
+    "aerials_lost": "event_type == 'aerial_duel' and won == False",
+}
 COUNTS = {  # player_match column -> SPADL type
     "tackles": "tackle",
     "interceptions": "interception",
@@ -32,7 +49,8 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def gold():
     """The SQL tables, plus the actions they come from and those outside the shootout."""
-    tables = {t: pd.read_parquet(GOLD_DIR / f"{t}.parquet") for t in (*TABLES, "actions")}
+    names = (*TABLES, "actions", "events_extra")
+    tables = {t: pd.read_parquet(GOLD_DIR / f"{t}.parquet") for t in names}
     tables["play"] = tables["actions"][tables["actions"]["period_id"] < 5]
     return tables
 
@@ -134,6 +152,7 @@ def test_player_totals_add_up_to_player_match(gold):
         "minutes", "goals", "xg", "passes", "xt", "vaep", *COUNTS, "goals_conceded",
         "backward_passes", "backward_passes_completed", "backward_xt_following",
         "xg_chain", "xg_buildup", "assists", "key_passes", "xa", "yellow_cards", "red_cards",
+        *ON_BALL, *EXTRA,
     ]  # fmt: skip
     sums = gold["player_match"].groupby("player_id")[columns].sum()
     totals = gold["player_totals"].set_index("player_id")
@@ -154,8 +173,12 @@ def test_per_90_is_total_over_minutes(gold):
 def test_possession_adjustment_is_applied_match_by_match(gold):
     """Rebuilt from player_match and team_match: each match's value x 0.5 / possession share
     (own for attacking columns, the opponent's for defensive ones), summed, per 90."""
-    attacking = ["goals", "xg", "shots", "passes_completed", "progressive_passes", "xt"]
-    defensive = ["tackles", "interceptions", "clearances"]
+    attacking = [
+        "goals", "xg", "shots", "passes_completed", "progressive_passes", "xt", "npxg",
+        "take_ons_completed", "progressive_carries", "passes_into_final_third", "passes_into_box",
+        "touches_in_box",
+    ]  # fmt: skip
+    defensive = ["tackles", "interceptions", "clearances", "pressures", "recoveries", "aerials_won"]
     share = gold["team_match"][["game_id", "team_id", "possession_share"]]
     matches = gold["player_match"].merge(share, on=["game_id", "team_id"])
     matches[attacking] = matches[attacking].mul(0.5 / matches["possession_share"], axis=0)
@@ -265,3 +288,95 @@ def test_cards_count_every_yellow_and_sending_off(gold, events):
         teams["red_cards"].sum() - players["red_cards"].sum()
         == bench["card"].isin(["red", "second_yellow"]).sum()
     )
+
+
+def in_box(x, y):
+    """The opponent's penalty area, as in the SQL files."""
+    return (x >= 88.5) & y.between(13.84, 54.16)
+
+
+def test_events_extra_holds_every_extra_silver_event(gold, events):
+    extra = EventsExtraSchema.validate(gold["events_extra"])
+    raw = events["extra"].map(json.loads)
+    kind = raw.map(lambda d: d.get("type"))
+    expected = {
+        "pressure": (events["event_type"] == "pressure").sum(),
+        "recovery": (events["event_type"] == "recovery").sum(),
+        "foul_won": (kind == "Foul Won").sum(),
+        "dispossessed": (kind == "Dispossessed").sum(),
+        "aerial_duel": (raw.map(lambda d: d.get("duel")) == "aerial").sum(),
+        "offside": (kind == "Offside").sum() + raw.map(lambda d: "offside_player_id" in d).sum(),
+    }
+    counts = extra[extra["period_id"] < 5]["event_type"].value_counts()
+    assert counts.to_dict() == expected
+    assert extra["won"].notna().equals(extra["event_type"] == "aerial_duel")
+
+
+def test_pass_area_flags_follow_their_rules(gold):
+    passes = gold["passes"]
+    start, end = (
+        in_box(passes["start_x"], passes["start_y"]),
+        in_box(passes["end_x"], passes["end_y"]),
+    )
+    assert passes["into_final_third"].equals((passes["start_x"] < 70) & (passes["end_x"] >= 70))
+    assert passes["into_box"].equals(~start & end)
+    assert passes["is_long_ball"].equals(passes["length"] >= 32)
+
+
+def test_player_match_on_ball_stats_agree_with_their_sources(gold):
+    players, play, passes = gold["player_match"], gold["play"], gold["passes"]
+    shots = gold["shots"][gold["shots"]["period_id"] < 5]
+    penalty = shots["shot_type"] == "penalty"
+    completed = passes[passes["is_complete"] & (passes["period_id"] < 5)]
+    assert players["npg"].sum() == (shots["is_goal"] & ~penalty).sum()
+    assert players["npxg"].sum() == pytest.approx(shots.loc[~penalty, "xg"].sum())
+    assert players["penalties"].sum() == penalty.sum()
+    assert players["take_ons"].sum() == (play["type_name"] == "take_on").sum()
+    assert players["passes_into_box"].sum() == completed["into_box"].sum()
+    assert players["passes_into_final_third"].sum() == completed["into_final_third"].sum()
+    assert players["long_balls"].sum() == passes["is_long_ball"].sum()
+    assert players["touches_in_box"].sum() == in_box(play["start_x"], play["start_y"]).sum()
+
+
+def test_player_match_extra_stats_agree_with_events_extra(gold):
+    extra = gold["events_extra"]
+    extra = extra[extra["period_id"] < 5]
+    for column, rows in EXTRA.items():
+        assert gold["player_match"][column].sum() == len(extra.query(rows)), column
+
+
+def test_player_totals_rates_are_ratios_of_their_totals(gold):
+    t = gold["player_totals"]
+    rates = {  # rate -> (part, whole); missing when the whole is 0
+        "take_on_success": (t["take_ons_completed"], t["take_ons"]),
+        "long_ball_completion": (t["long_balls_completed"], t["long_balls"]),
+        "aerial_win_rate": (t["aerials_won"], t["aerials_won"] + t["aerials_lost"]),
+    }
+    for rate, (part, whole) in rates.items():
+        expected = (part / whole.where(whole > 0)).to_numpy()
+        assert t[rate].to_numpy() == pytest.approx(expected, nan_ok=True), rate
+
+
+def test_team_match_xg_splits_and_territory_add_up(gold):
+    teams = gold["team_match"]
+    phases = teams["open_play_xg"] + teams["set_piece_xg"] + teams["penalty_xg"]
+    assert phases.to_numpy() == pytest.approx(teams["xg_for"].to_numpy())
+    both = teams.merge(
+        teams,
+        left_on=["game_id", "opponent_id"],
+        right_on=["game_id", "team_id"],
+        suffixes=("", "_o"),
+    )
+    assert (both["field_tilt"] + both["field_tilt_o"]).to_numpy() == pytest.approx(1)
+    assert (teams["ppda"] > 0).all()
+    assert (teams["high_turnovers_ending_in_shot"] <= teams["high_turnovers"]).all()
+
+
+def test_team_match_totals_agree_with_player_match(gold):
+    columns = ["npxg", "penalties", "fouls_committed", "fouls_won", "offsides", "pressures"]
+    players = gold["player_match"].groupby(["game_id", "team_id"])[columns].sum()
+    teams = gold["team_match"].set_index(["game_id", "team_id"])
+    for column in columns:
+        assert teams[column].to_numpy() == pytest.approx(
+            players.loc[teams.index, column].to_numpy()
+        )

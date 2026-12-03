@@ -22,6 +22,11 @@ acts AS (  -- as in player_match.sql
         -- progressive as in passes.sql: at least 25% closer to the goal centre (105, 34)
         sqrt(power(105 - a.end_x, 2) + power(34 - a.end_y, 2))
             <= 0.75 * sqrt(power(105 - a.start_x, 2) + power(34 - a.start_y, 2)) AS is_progressive,
+        -- as in passes.sql: final third x >= 70; the opponent's box x >= 88.5, y 13.84-54.16
+        a.start_x < 70 AND a.end_x >= 70 AS to_final_third,
+        a.start_x >= 88.5 AND a.start_y BETWEEN 13.84 AND 54.16 AS starts_in_box,
+        a.end_x >= 88.5 AND a.end_y BETWEEN 13.84 AND 54.16 AS ends_in_box,
+        sqrt(power(a.end_x - a.start_x, 2) + power(a.end_y - a.start_y, 2)) AS distance,
         -- open-play back pass, as direction = 'backward' in passes.sql (more than 5 m back)
         a.type_name IN ('pass', 'cross') AND a.end_x - a.start_x < -5 AS is_back_pass,
         -- xT of the team's next 3 actions in the possession, as xt_following in passes.sql
@@ -61,6 +66,28 @@ totals AS (  -- per player per match, as in player_match.sql
         player_id,
         count(*) FILTER (is_shot AND result_name = 'success') AS goals,
         coalesce(sum(xg) FILTER (is_shot), 0) AS xg,
+        -- without penalties (the shootout is already left out)
+        count(*) FILTER (is_shot AND type_name <> 'shot_penalty' AND result_name = 'success')
+            AS npg,
+        coalesce(sum(xg) FILTER (is_shot AND type_name <> 'shot_penalty'), 0) AS npxg,
+        count(*) FILTER (type_name = 'shot_penalty') AS penalties,
+        count(*) FILTER (type_name = 'shot_penalty' AND result_name = 'success')
+            AS penalties_scored,
+        count(*) FILTER (type_name = 'take_on') AS take_ons,
+        count(*) FILTER (type_name = 'take_on' AND result_name = 'success') AS take_ons_completed,
+        -- carries (SPADL dribbles): progressive by the passes' 25% rule, and metres covered
+        count(*) FILTER (type_name = 'dribble' AND is_progressive) AS progressive_carries,
+        coalesce(sum(distance) FILTER (type_name = 'dribble'), 0) AS carry_distance,
+        -- completed passes of every type, as in passes.sql
+        count(*) FILTER (is_pass AND result_name = 'success' AND to_final_third)
+            AS passes_into_final_third,
+        count(*) FILTER (is_pass AND result_name = 'success' AND NOT starts_in_box AND ends_in_box)
+            AS passes_into_box,
+        count(*) FILTER (type_name = 'cross' AND result_name = 'success') AS crosses_completed,
+        count(*) FILTER (is_pass AND distance >= 32) AS long_balls,
+        count(*) FILTER (is_pass AND distance >= 32 AND result_name = 'success')
+            AS long_balls_completed,
+        count(*) FILTER (starts_in_box) AS touches_in_box,  -- his actions in the opponent's box
         count(*) FILTER (assist = 'goal') AS assists,
         count(*) FILTER (assist IS NOT NULL) AS key_passes,  -- set up a shot, goals included
         coalesce(sum(xa), 0) AS xa,
@@ -81,6 +108,9 @@ totals AS (  -- per player per match, as in player_match.sql
         count(*) FILTER (type_name = 'tackle') AS tackles,
         count(*) FILTER (type_name = 'interception') AS interceptions,
         count(*) FILTER (type_name = 'clearance') AS clearances,
+        count(*) FILTER (type_name = 'foul') AS fouls_committed,
+        -- miscontrols; SPADL also files own goals as bad touches, which aren't counted here
+        count(*) FILTER (type_name = 'bad_touch' AND result_name <> 'owngoal') AS bad_touches,
         count(*) FILTER (type_name = 'keeper_save') AS saves,
         count(*) FILTER (type_name = 'keeper_claim') AS claims,
         count(*) FILTER (type_name = 'keeper_punch') AS punches,
@@ -157,6 +187,23 @@ cards AS (  -- the cards each player was shown, as in player_match.sql
     )
     GROUP BY match_id, player_id
 ),
+duties AS (  -- as in player_match.sql, from events_extra: duels in the air, losing the ball, winning it back, pressing
+    SELECT
+        game_id,
+        player_id,
+        count(*) FILTER (event_type = 'aerial_duel' AND won) AS aerials_won,
+        count(*) FILTER (event_type = 'aerial_duel' AND NOT won) AS aerials_lost,
+        count(*) FILTER (event_type = 'foul_won') AS fouls_won,
+        count(*) FILTER (event_type = 'offside') AS offsides,  -- the player caught
+        count(*) FILTER (event_type = 'dispossessed') AS dispossessed,  -- tackled
+        count(*) FILTER (event_type = 'recovery') AS recoveries,
+        count(*) FILTER (event_type = 'pressure') AS pressures,
+        -- within 5 s of his team losing the ball
+        count(*) FILTER (event_type = 'pressure' AND counterpress) AS counterpressures
+    FROM events_extra
+    WHERE period_id < 5
+    GROUP BY game_id, player_id
+),
 shares AS (  -- each team's share of the time either team had the ball, as in team_match.sql
     SELECT
         game_id,
@@ -183,13 +230,15 @@ per_match AS (  -- every appearance, with the match's adjustment factors
         ch.xg_chain,
         ch.xg_buildup,
         k.yellow_cards,
-        k.red_cards
+        k.red_cards,
+        d.* EXCLUDE (game_id, player_id)
     FROM lineups AS l
     JOIN shares AS s ON s.game_id = l.match_id AND s.team_id = l.team_id
     LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
     LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
     LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
     LEFT JOIN cards AS k ON k.game_id = l.match_id AND k.player_id = l.player_id
+    LEFT JOIN duties AS d ON d.game_id = l.match_id AND d.player_id = l.player_id
 ),
 positions AS (  -- the position group a player spent most minutes in
     SELECT player_id, arg_max(position_group, group_minutes) AS position_group
@@ -237,6 +286,30 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         coalesce(sum(goals_conceded), 0)::BIGINT AS goals_conceded,
         coalesce(sum(yellow_cards), 0)::BIGINT AS yellow_cards,
         coalesce(sum(red_cards), 0)::BIGINT AS red_cards,
+        coalesce(sum(npg), 0)::BIGINT AS npg,
+        coalesce(sum(penalties), 0)::BIGINT AS penalties,
+        coalesce(sum(penalties_scored), 0)::BIGINT AS penalties_scored,
+        coalesce(sum(take_ons), 0)::BIGINT AS take_ons,
+        coalesce(sum(take_ons_completed), 0)::BIGINT AS take_ons_completed,
+        coalesce(sum(progressive_carries), 0)::BIGINT AS progressive_carries,
+        coalesce(sum(passes_into_final_third), 0)::BIGINT AS passes_into_final_third,
+        coalesce(sum(passes_into_box), 0)::BIGINT AS passes_into_box,
+        coalesce(sum(crosses_completed), 0)::BIGINT AS crosses_completed,
+        coalesce(sum(long_balls), 0)::BIGINT AS long_balls,
+        coalesce(sum(long_balls_completed), 0)::BIGINT AS long_balls_completed,
+        coalesce(sum(touches_in_box), 0)::BIGINT AS touches_in_box,
+        coalesce(sum(fouls_committed), 0)::BIGINT AS fouls_committed,
+        coalesce(sum(fouls_won), 0)::BIGINT AS fouls_won,
+        coalesce(sum(offsides), 0)::BIGINT AS offsides,
+        coalesce(sum(bad_touches), 0)::BIGINT AS bad_touches,
+        coalesce(sum(dispossessed), 0)::BIGINT AS dispossessed,
+        coalesce(sum(aerials_won), 0)::BIGINT AS aerials_won,
+        coalesce(sum(aerials_lost), 0)::BIGINT AS aerials_lost,
+        coalesce(sum(recoveries), 0)::BIGINT AS recoveries,
+        coalesce(sum(pressures), 0)::BIGINT AS pressures,
+        coalesce(sum(counterpressures), 0)::BIGINT AS counterpressures,
+        coalesce(sum(npxg), 0) AS npxg,
+        coalesce(sum(carry_distance), 0) AS carry_distance,
         coalesce(sum(goals * attack_factor), 0) AS goals_padj,
         coalesce(sum(xg * attack_factor), 0) AS xg_padj,
         coalesce(sum(shots * attack_factor), 0) AS shots_padj,
@@ -245,7 +318,16 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         coalesce(sum(xt * attack_factor), 0) AS xt_padj,
         coalesce(sum(tackles * defence_factor), 0) AS tackles_padj,
         coalesce(sum(interceptions * defence_factor), 0) AS interceptions_padj,
-        coalesce(sum(clearances * defence_factor), 0) AS clearances_padj
+        coalesce(sum(clearances * defence_factor), 0) AS clearances_padj,
+        coalesce(sum(npxg * attack_factor), 0) AS npxg_padj,
+        coalesce(sum(take_ons_completed * attack_factor), 0) AS take_ons_completed_padj,
+        coalesce(sum(progressive_carries * attack_factor), 0) AS progressive_carries_padj,
+        coalesce(sum(passes_into_final_third * attack_factor), 0) AS passes_into_final_third_padj,
+        coalesce(sum(passes_into_box * attack_factor), 0) AS passes_into_box_padj,
+        coalesce(sum(touches_in_box * attack_factor), 0) AS touches_in_box_padj,
+        coalesce(sum(pressures * defence_factor), 0) AS pressures_padj,
+        coalesce(sum(recoveries * defence_factor), 0) AS recoveries_padj,
+        coalesce(sum(aerials_won * defence_factor), 0) AS aerials_won_padj
     FROM per_match
     GROUP BY player_id
     HAVING sum(minutes) >= (SELECT min_minutes FROM settings)
@@ -292,6 +374,34 @@ SELECT
     p.goals_conceded,  -- from shots, while on the pitch
     p.yellow_cards,  -- second yellows included
     p.red_cards,  -- straight reds and second yellows
+    p.npg,
+    p.npxg,
+    p.penalties,
+    p.penalties_scored,
+    p.take_ons,
+    p.take_ons_completed,
+    p.progressive_carries,
+    p.carry_distance,
+    p.passes_into_final_third,
+    p.passes_into_box,
+    p.crosses_completed,
+    p.long_balls,
+    p.long_balls_completed,
+    p.touches_in_box,
+    p.fouls_committed,
+    p.fouls_won,
+    p.offsides,
+    p.bad_touches,
+    p.dispossessed,
+    p.aerials_won,
+    p.aerials_lost,
+    p.recoveries,
+    p.pressures,
+    p.counterpressures,
+    -- success rates over all matches
+    p.take_ons_completed / nullif(p.take_ons, 0) AS take_on_success,
+    p.long_balls_completed / nullif(p.long_balls, 0) AS long_ball_completion,
+    p.aerials_won / nullif(p.aerials_won + p.aerials_lost, 0) AS aerial_win_rate,
     -- share of shots on target faced that were saved; goalkeepers only
     CASE WHEN pos.position_group = 'Goalkeeper'
         THEN p.saves / nullif(p.saves + p.goals_conceded, 0) END AS save_pct,
@@ -315,6 +425,28 @@ SELECT
     p.tackles / p.minutes * 90 AS tackles_p90,
     p.interceptions / p.minutes * 90 AS interceptions_p90,
     p.clearances / p.minutes * 90 AS clearances_p90,
+    p.npg / p.minutes * 90 AS npg_p90,
+    p.npxg / p.minutes * 90 AS npxg_p90,
+    p.take_ons / p.minutes * 90 AS take_ons_p90,
+    p.take_ons_completed / p.minutes * 90 AS take_ons_completed_p90,
+    p.progressive_carries / p.minutes * 90 AS progressive_carries_p90,
+    p.carry_distance / p.minutes * 90 AS carry_distance_p90,
+    p.passes_into_final_third / p.minutes * 90 AS passes_into_final_third_p90,
+    p.passes_into_box / p.minutes * 90 AS passes_into_box_p90,
+    p.crosses_completed / p.minutes * 90 AS crosses_completed_p90,
+    p.long_balls / p.minutes * 90 AS long_balls_p90,
+    p.long_balls_completed / p.minutes * 90 AS long_balls_completed_p90,
+    p.touches_in_box / p.minutes * 90 AS touches_in_box_p90,
+    p.fouls_committed / p.minutes * 90 AS fouls_committed_p90,
+    p.fouls_won / p.minutes * 90 AS fouls_won_p90,
+    p.offsides / p.minutes * 90 AS offsides_p90,
+    p.bad_touches / p.minutes * 90 AS bad_touches_p90,
+    p.dispossessed / p.minutes * 90 AS dispossessed_p90,
+    p.aerials_won / p.minutes * 90 AS aerials_won_p90,
+    p.aerials_lost / p.minutes * 90 AS aerials_lost_p90,
+    p.recoveries / p.minutes * 90 AS recoveries_p90,
+    p.pressures / p.minutes * 90 AS pressures_p90,
+    p.counterpressures / p.minutes * 90 AS counterpressures_p90,
     p.saves / p.minutes * 90 AS saves_p90,
     p.claims / p.minutes * 90 AS claims_p90,
     p.punches / p.minutes * 90 AS punches_p90,
@@ -329,7 +461,16 @@ SELECT
     p.xt_padj / p.minutes * 90 AS xt_padj_p90,
     p.tackles_padj / p.minutes * 90 AS tackles_padj_p90,
     p.interceptions_padj / p.minutes * 90 AS interceptions_padj_p90,
-    p.clearances_padj / p.minutes * 90 AS clearances_padj_p90
+    p.clearances_padj / p.minutes * 90 AS clearances_padj_p90,
+    p.npxg_padj / p.minutes * 90 AS npxg_padj_p90,
+    p.take_ons_completed_padj / p.minutes * 90 AS take_ons_completed_padj_p90,
+    p.progressive_carries_padj / p.minutes * 90 AS progressive_carries_padj_p90,
+    p.passes_into_final_third_padj / p.minutes * 90 AS passes_into_final_third_padj_p90,
+    p.passes_into_box_padj / p.minutes * 90 AS passes_into_box_padj_p90,
+    p.touches_in_box_padj / p.minutes * 90 AS touches_in_box_padj_p90,
+    p.pressures_padj / p.minutes * 90 AS pressures_padj_p90,
+    p.recoveries_padj / p.minutes * 90 AS recoveries_padj_p90,
+    p.aerials_won_padj / p.minutes * 90 AS aerials_won_padj_p90
 FROM players AS p
 JOIN positions AS pos ON pos.player_id = p.player_id
 ORDER BY p.team_name, p.minutes DESC
