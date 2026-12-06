@@ -9,6 +9,15 @@
 --     the opponent's goal (x >= 65)
 --   set-piece xG: shots in a possession started by a corner, free kick or throw-in, within
 --     15 s of it (the delivery and the second ball); penalties have their own column
+-- Shape out of possession, from 360 freeze frames (see event_context) of the opponent's
+-- open-play events with the ball; missing when a match has none. Only visible players count:
+--   defensive line height: metres from our goal line to our back line (the mean of our 4
+--     deepest outfield players)
+--   defenders near ball: our outfield players within 15 m of the ball
+--   team length and width: our deepest to highest and widest apart outfield players, from
+--     frames that show all 10 only (about a third), so a stretched team, which the camera
+--     rarely sees whole, looks more compact than it is
+--   pressing distance: metres from our presser to the ball carrier, on our pressures
 WITH sides AS (  -- every match twice: once from each team's side
     SELECT match_id AS game_id, match_date, stage, home_team_id AS team_id,
         away_team_id AS opponent_id, true AS is_home
@@ -145,6 +154,26 @@ turnovers AS (  -- won high in open play: not started by a restart
             'goalkick', 'shot_freekick', 'shot_penalty'
         )
     GROUP BY s.game_id, s.team_id
+),
+shape AS (  -- the defending team's shape, seen in the frames of the team on the ball
+    SELECT
+        e.match_id AS game_id,
+        e.team_id AS attacking_team_id,
+        avg(105 - c.defensive_line_x) AS defensive_line_height,  -- into the defenders' frame
+        avg(c.opponents_near_ball) AS defenders_near_ball,
+        avg(c.opponents_length) AS team_length,
+        avg(c.opponents_width) AS team_width
+    FROM events AS e
+    JOIN event_context AS c ON c.game_id = e.match_id AND c.event_id = e.event_id
+    WHERE e.period < 5 AND e.team_id = e.possession_team_id AND e.set_piece_type IS NULL
+    GROUP BY e.match_id, e.team_id
+),
+pressing AS (
+    SELECT e.match_id AS game_id, e.team_id, avg(c.nearest_opponent) AS pressing_distance
+    FROM events AS e
+    JOIN event_context AS c ON c.game_id = e.match_id AND c.event_id = e.event_id
+    WHERE e.period < 5 AND e.event_type = 'pressure'
+    GROUP BY e.match_id, e.team_id
 )
 SELECT
     s.game_id,
@@ -189,7 +218,12 @@ SELECT
     us.final_third_passes / nullif(us.final_third_passes + them.final_third_passes, 0)
         AS field_tilt,
     coalesce(h.high_turnovers, 0) AS high_turnovers,
-    coalesce(h.high_turnovers_ending_in_shot, 0) AS high_turnovers_ending_in_shot
+    coalesce(h.high_turnovers_ending_in_shot, 0) AS high_turnovers_ending_in_shot,
+    sh.defensive_line_height,
+    sh.defenders_near_ball,
+    sh.team_length,
+    sh.team_width,
+    pr.pressing_distance
 FROM sides AS s
 JOIN teams AS t ON t.match_id = s.game_id AND t.team_id = s.team_id
 JOIN teams AS o ON o.match_id = s.game_id AND o.team_id = s.opponent_id
@@ -201,4 +235,6 @@ LEFT JOIN cards AS k ON k.game_id = s.game_id AND k.team_id = s.team_id
 LEFT JOIN extra AS x ON x.game_id = s.game_id AND x.team_id = s.team_id
 LEFT JOIN phases AS ph ON ph.game_id = s.game_id AND ph.team_id = s.team_id
 LEFT JOIN turnovers AS h ON h.game_id = s.game_id AND h.team_id = s.team_id
+LEFT JOIN shape AS sh ON sh.game_id = s.game_id AND sh.attacking_team_id = s.opponent_id
+LEFT JOIN pressing AS pr ON pr.game_id = s.game_id AND pr.team_id = s.team_id
 ORDER BY s.match_date, s.game_id, s.is_home DESC

@@ -1,7 +1,8 @@
 -- One row per pass, for pass maps and progression: open-play passes and crosses plus passes
 -- from set pieces (throw-ins, free kicks, corners, goal kicks). Locations are in the passing
 -- team's frame (attacking left to right, goal centre at (105, 34)); a failed pass ends where
--- the ball was lost.
+-- the ball was lost. The 360 columns are missing when the pass has no usable freeze frame
+-- (see event_context).
 WITH following AS (  -- xT of the passing team's next 3 actions in the same possession
     SELECT
         *,
@@ -75,10 +76,18 @@ SELECT
     coalesce(a.assist = 'goal', false) AS is_assist,  -- set up a goal
     a.assist IS NOT NULL AS is_key_pass,  -- set up a shot, goals included
     coalesce(u.xg, 0) AS xa,  -- expected assists: the xG of the shot it set up
-    s.possession_id
+    s.possession_id,
+    -- opponents between the ball and the goal at the start, behind it at the end (packing)
+    c.opponents_bypassed,
+    -- a completed open-play pass that bypasses 3 or more opponents
+    CASE WHEN c.opponents_bypassed IS NOT NULL THEN
+        s.type_name IN ('pass', 'cross') AND s.result_name = 'success'
+        AND c.opponents_bypassed >= 3
+    END AS is_line_breaking
 FROM passes AS s
 JOIN teams AS t ON t.match_id = s.game_id AND t.team_id = s.team_id
 LEFT JOIN lineups AS p ON p.match_id = s.game_id AND p.player_id = s.player_id
 LEFT JOIN assists AS a ON a.match_id = s.game_id AND a.event_id = s.original_event_id
 LEFT JOIN set_up AS u ON u.match_id = s.game_id AND u.event_id = s.original_event_id
+LEFT JOIN event_context AS c ON c.game_id = s.game_id AND c.event_id = s.original_event_id
 ORDER BY s.game_id, s.action_id

@@ -43,9 +43,12 @@ WITH acts AS (
                 AND lead(a.player_id, 1) OVER team_moves = lead(a.player_id, 2) OVER team_moves
             ),
             false
-        ) AS is_key_pass
+        ) AS is_key_pass,
+        c.opponents_bypassed  -- missing when the action has no usable freeze frame
     FROM actions AS a
     LEFT JOIN events AS e ON e.match_id = a.game_id AND e.event_id = a.original_event_id
+    LEFT JOIN event_context AS c
+        ON c.game_id = a.game_id AND c.event_id = a.original_event_id
     LEFT JOIN (  -- each shot names the pass that set it up
         SELECT match_id, json_extract_string(extra, '$.key_pass_id') AS pass_id, xg AS xa
         FROM events
@@ -108,6 +111,14 @@ totals AS (
         count(*) FILTER (type_name = 'keeper_claim') AS claims,
         count(*) FILTER (type_name = 'keeper_punch') AS punches,
         count(*) FILTER (type_name = 'keeper_pick_up') AS pick_ups,
+        -- 360, passes with a usable freeze frame: rates divide by framed_passes
+        count(*) FILTER (is_pass AND opponents_bypassed IS NOT NULL) AS framed_passes,
+        coalesce(sum(opponents_bypassed) FILTER (is_pass AND result_name = 'success'), 0)
+            AS opponents_bypassed,  -- by his completed passes
+        -- as is_line_breaking in passes.sql: completed, open play, 3 or more bypassed
+        count(*) FILTER (
+            type_name IN ('pass', 'cross') AND result_name = 'success' AND opponents_bypassed >= 3
+        ) AS line_breaking_passes,
         sum(xt) AS xt,
         sum(offensive_value) AS offensive_vaep,
         sum(defensive_value) AS defensive_vaep,
@@ -201,6 +212,27 @@ duties AS (  -- from events_extra: duels in the air, losing the ball, winning it
     FROM events_extra
     WHERE period_id < 5
     GROUP BY game_id, player_id
+),
+receipts AS (  -- 360: the ball receipts with a usable freeze frame
+    SELECT
+        e.match_id AS game_id,
+        e.player_id,
+        count(*) AS framed_receipts,
+        count(*) FILTER (c.nearest_opponent <= 3) AS receipts_under_pressure,  -- within 3 m
+        -- between the lines: in front of their back line, with at most one more outfield
+        -- opponent nearer the goal than the ball, and at least 2 behind it, so their midfield
+        -- is behind him. Only visible players count, so a line out of the camera's view
+        -- makes it false: it can miss receipts (about 1-2%) but never adds one.
+        count(*) FILTER (
+            e.x < c.defensive_line_x AND c.opponents_goal_side <= 5 AND c.opponents_behind >= 2
+        ) AS receipts_between_lines,
+        -- metres to the nearest opponent, summed: divide by framed_receipts for the mean
+        -- (a receipt with no opponent in view adds nothing)
+        coalesce(sum(c.nearest_opponent), 0) AS receipt_space
+    FROM events AS e
+    JOIN event_context AS c ON c.game_id = e.match_id AND c.event_id = e.event_id
+    WHERE json_extract_string(e.extra, '$.type') = 'Ball Receipt*' AND e.period < 5
+    GROUP BY e.match_id, e.player_id
 )
 SELECT
     l.match_id AS game_id,
@@ -263,6 +295,13 @@ SELECT
     coalesce(d.recoveries, 0) AS recoveries,
     coalesce(d.pressures, 0) AS pressures,
     coalesce(d.counterpressures, 0) AS counterpressures,
+    coalesce(t.framed_passes, 0) AS framed_passes,
+    coalesce(t.opponents_bypassed, 0) AS opponents_bypassed,
+    coalesce(t.line_breaking_passes, 0) AS line_breaking_passes,
+    coalesce(r.framed_receipts, 0) AS framed_receipts,
+    coalesce(r.receipts_under_pressure, 0) AS receipts_under_pressure,
+    coalesce(r.receipts_between_lines, 0) AS receipts_between_lines,
+    coalesce(r.receipt_space, 0) AS receipt_space,  -- metres, summed over framed receipts
     coalesce(t.xt, 0) AS xt,
     coalesce(t.offensive_vaep, 0) AS offensive_vaep,
     coalesce(t.defensive_vaep, 0) AS defensive_vaep,
@@ -273,4 +312,5 @@ LEFT JOIN conceded AS c ON c.game_id = l.match_id AND c.player_id = l.player_id
 LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
 LEFT JOIN cards AS k ON k.game_id = l.match_id AND k.player_id = l.player_id
 LEFT JOIN duties AS d ON d.game_id = l.match_id AND d.player_id = l.player_id
+LEFT JOIN receipts AS r ON r.game_id = l.match_id AND r.player_id = l.player_id
 ORDER BY game_id, team_id, starter DESC, minutes DESC, player_id

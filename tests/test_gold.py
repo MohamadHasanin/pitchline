@@ -94,6 +94,17 @@ def test_shots_through_more_opponents_have_lower_xg_and_are_blocked_more(gold):
     assert blocked[open_cone].mean() < blocked[~open_cone].mean()
 
 
+def test_player_360_pass_counts_add_up_to_the_passes(gold):
+    passes = gold["passes"][gold["passes"]["period_id"] < 5]
+    players = gold["player_match"]
+    framed = passes["opponents_bypassed"].notna()
+    assert players["framed_passes"].sum() == framed.sum()
+    assert players["line_breaking_passes"].sum() == passes["is_line_breaking"].eq(True).sum()
+    done = passes["is_complete"]
+    assert players["opponents_bypassed"].sum() == passes.loc[done, "opponents_bypassed"].sum()
+    assert passes.loc[~framed, "is_line_breaking"].isna().all()
+
+
 def test_passes_are_the_spadl_passes(gold):
     passes, actions = gold["passes"], gold["actions"]
     assert len(passes) == actions["type_name"].isin(PASSES).sum()
@@ -403,3 +414,17 @@ def test_team_match_totals_agree_with_player_match(gold):
         assert teams[column].to_numpy() == pytest.approx(
             players.loc[teams.index, column].to_numpy()
         )
+
+
+def test_team_shape_is_in_range_and_agrees_with_possession_and_pressing(gold):
+    teams = gold["team_match"]
+    shape = ["defensive_line_height", "defenders_near_ball", "team_length", "team_width"]
+    assert teams[[*shape, "pressing_distance"]].notna().all().all()  # every match has frames
+    assert teams["defensive_line_height"].between(0, 105).all()
+    assert teams["defenders_near_ball"].between(0, 10).all()
+    assert (teams["team_length"] <= 105).all() and (teams["team_width"] <= 68).all()
+    assert (teams["pressing_distance"] > 0).all()
+    # teams that keep the ball, and those that press (low PPDA), hold a higher line
+    by_team = teams.groupby("team_id")[["defensive_line_height", "possession_share", "ppda"]]
+    corr = by_team.mean().corr()["defensive_line_height"]
+    assert corr["possession_share"] > 0.5 and corr["ppda"] < -0.5

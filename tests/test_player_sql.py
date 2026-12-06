@@ -35,22 +35,47 @@ def run_player_match() -> pd.DataFrame:
             "end_x": [m[3] for m in MOVE],
             "end_y": 34.0,
             "type_name": [m[1] for m in MOVE],
-            "result_name": "fail",  # the shot is missed; passes and carries don't matter here
+            "result_name": ["success"] * 5 + ["fail"],  # the shot is missed
             "xt": 0.0,
             "offensive_value": 0.0,
             "defensive_value": 0.0,
             "vaep_value": 0.0,
         }
     )
+    receipt = '{"type": "Ball Receipt*"}'
     events = pd.DataFrame(
         {
             "match_id": "g",
-            "event_id": [*actions["original_event_id"], "c1"],
-            "event_type": ["carry", "pass", "carry", "pass", "carry", "shot", "card"],
+            "event_id": [*actions["original_event_id"], "c1", "r1", "r2", "r3", "r4"],
+            "event_type": [
+                "carry",
+                "pass",
+                "carry",
+                "pass",
+                "carry",
+                "shot",
+                "card",
+                *["generic"] * 4,
+            ],
             "period": 1,
-            "player_id": [*actions["player_id"], "p1"],
-            "xg": [None] * 5 + [0.3, None],
-            "extra": ["{}"] * 6 + ['{"card": "first_yellow"}'],  # p1 is booked
+            "player_id": [*actions["player_id"], "p1", "p2", "p3", "p2", "p1"],
+            "x": [m[2] for m in MOVE] + [None, 50.0, 90.0, 60.0, 20.0],
+            "xg": [None] * 5 + [0.3] + [None] * 5,
+            "extra": ["{}"] * 6 + ['{"card": "first_yellow"}'] + [receipt] * 4,  # p1 is booked
+        }
+    )
+    # 360: framed events. p4's carry isn't a pass; r3 (p2's second receipt) has no frame.
+    event_context = pd.DataFrame(
+        {
+            "game_id": "g",
+            "event_id": ["e0", "e1", "e3", "r1", "r2", "r4"],
+            "opponents_bypassed": [5.0, 3.0, 2.0, None, None, None],
+            "nearest_opponent": [None, None, None, 2.5, 4.0, 8.0],
+            # r1: 30 m in front of the back line, 5 goal side, 2 behind; r2: level with the back
+            # line; r4: deep in his own half, with nobody behind him
+            "defensive_line_x": [None, None, None, 80.0, 90.0, 60.0],
+            "opponents_goal_side": [0, 0, 0, 5, 1, 3],
+            "opponents_behind": [0, 0, 0, 2, 6, 0],
         }
     )
     events_extra = pd.DataFrame(  # p4 counter-presses and is fouled
@@ -82,7 +107,12 @@ def run_player_match() -> pd.DataFrame:
         }
     )
     con = duckdb.connect()
-    tables = {"actions": actions, "events": events, "events_extra": events_extra}
+    tables = {
+        "actions": actions,
+        "events": events,
+        "events_extra": events_extra,
+        "event_context": event_context,
+    }
     for name, table in {**tables, "lineups": lineups}.items():
         con.register(name, table)
     query = (SQL_DIR / "player_match.sql").read_text()
@@ -113,3 +143,34 @@ def test_cards_go_to_the_booked_player():
 def test_pressures_and_fouls_won_come_from_events_extra():
     p4 = run_player_match().loc["p4"]
     assert (p4["pressures"], p4["counterpressures"], p4["fouls_won"]) == (1, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "player, framed, bypassed, line_breaking",
+    [
+        ("p1", 1, 3, 1),  # completed, 3 bypassed: line-breaking
+        ("p2", 1, 2, 0),  # only 2 bypassed
+        ("p4", 0, 0, 0),  # a carry with a frame isn't a pass
+    ],
+)
+def test_line_breaking_passes(player, framed, bypassed, line_breaking):
+    row = run_player_match().loc[player]
+    cols = ["framed_passes", "opponents_bypassed", "line_breaking_passes"]
+    assert row[cols].tolist() == [framed, bypassed, line_breaking]
+
+
+@pytest.mark.parametrize(
+    "player, framed, pressure, between, space",
+    [
+        ("p2", 1, 1, 1, 2.5),  # 2.5 m from an opponent, behind their midfield; r3 unframed
+        ("p3", 1, 0, 0, 4.0),  # 4 m away, level with their back line
+        ("p1", 1, 0, 0, 8.0),  # deep, with no midfield behind him: not between the lines
+        ("p4", 0, 0, 0, 0.0),  # received nothing
+    ],
+)
+def test_receipts_under_pressure_and_between_the_lines(player, framed, pressure, between, space):
+    row = run_player_match().loc[player]
+    cols = [
+        "framed_receipts", "receipts_under_pressure", "receipts_between_lines", "receipt_space",
+    ]  # fmt: skip
+    assert row[cols].tolist() == [framed, pressure, between, pytest.approx(space)]

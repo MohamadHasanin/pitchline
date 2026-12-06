@@ -35,10 +35,10 @@ def test_counts_and_nearest_opponent():
     assert row["nearest_opponent"] == pytest.approx(5.0)  # a 3-4-5 triangle
 
 
-def test_opponents_goal_side_leave_out_the_keeper_and_those_behind_the_ball():
+def test_opponents_goal_side_and_behind_the_ball_leave_out_the_keeper():
     players = [(False, False, 70, 34), (False, False, 30, 34), (False, True, 103, 34)]
     row = event_context(*one_event(50, 34, players)).iloc[0]
-    assert row["opponents_goal_side"] == 1
+    assert (row["opponents_goal_side"], row["opponents_behind"]) == (1, 1)
 
 
 def test_a_pass_bypasses_the_opponents_it_goes_past():
@@ -68,3 +68,17 @@ def test_frames_whose_actor_is_elsewhere_are_left_out():
     events, frames = one_event(50, 34, [(False, False, 53, 38)])
     frames.loc[frames["actor"], ["x", "y"]] = [20.0, 10.0]  # a shared frame from the other side
     assert event_context(events, frames).empty
+
+
+def test_opponents_near_the_ball_leave_out_the_keeper_and_those_further_away():
+    players = [(False, False, 60, 34), (False, False, 66, 34), (False, True, 55, 34)]
+    row = event_context(*one_event(50, 34, players)).iloc[0]
+    assert row["opponents_near_ball"] == 1  # 10 m away; 16 m is too far
+
+
+def test_length_and_width_need_all_ten_outfield_opponents():
+    players = [(False, False, 60 + 2 * i, 20 + 3 * i) for i in range(10)]
+    row = event_context(*one_event(50, 34, [*players, (False, True, 103, 34)])).iloc[0]
+    assert (row["opponents_length"], row["opponents_width"]) == pytest.approx((18, 27))
+    nine = event_context(*one_event(50, 34, players[:9])).iloc[0]
+    assert pd.isna(nine["opponents_length"]) and pd.isna(nine["opponents_width"])
