@@ -1,11 +1,13 @@
 """Gold layer: SPADL actions of every match with their xT and VAEP values, the possession
-chains built from them, and the extra events that aren't SPADL actions, as three tables."""
+chains built from them, the extra events that aren't SPADL actions, and each event's context
+from its 360 freeze frame, as four tables."""
 
 from pathlib import Path
 
 import pandas as pd
 
-from pitchline.adapters.statsbomb import SILVER_DIR
+from pitchline.adapters.statsbomb import FRAMES_DIR, SILVER_DIR
+from pitchline.metrics.event_context import event_context
 from pitchline.metrics.events_extra import extra_events
 from pitchline.metrics.possessions import chains
 from pitchline.metrics.spadl import to_actions
@@ -15,10 +17,11 @@ from pitchline.metrics.xt import xt
 ACTIONS_FILE = Path("data/gold/actions.parquet")
 POSSESSIONS_FILE = Path("data/gold/possessions.parquet")
 EVENTS_EXTRA_FILE = Path("data/gold/events_extra.parquet")
+EVENT_CONTEXT_FILE = Path("data/gold/event_context.parquet")
 
 
-def build() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """(actions, possessions, extra events) of all silver matches.
+def build() -> tuple[pd.DataFrame, ...]:
+    """(actions, possessions, extra events, event context) of all silver matches.
 
     Actions are SPADL plus xt, P(scores)/P(concedes) and VAEP values. VAEP needs models trained
     across matches, so all matches are valued together. Shootout actions (period 5) get no VAEP
@@ -35,7 +38,10 @@ def build() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     p = probabilities(features(play), labels(play), play["game_id"])
     vaep = values(play, p).join(p.add_prefix("p_"))  # p_scores, p_concedes
     actions = actions.join(vaep)  # shootout rows have no match in `vaep`, so they stay missing
-    return actions, chains(events, actions), extra_events(events)
+    frames = pd.concat(
+        [pd.read_parquet(f) for f in sorted(FRAMES_DIR.glob("*.parquet"))], ignore_index=True
+    )
+    return actions, chains(events, actions), extra_events(events), event_context(events, frames)
 
 
 def save(table: pd.DataFrame, path: Path) -> Path:
@@ -49,11 +55,12 @@ def save(table: pd.DataFrame, path: Path) -> Path:
 
 def write() -> list[Path]:
     """Build the gold tables and write them."""
-    actions, possessions, extra = build()
+    actions, possessions, extra, context = build()
     return [
         save(actions, ACTIONS_FILE),
         save(possessions, POSSESSIONS_FILE),
         save(extra, EVENTS_EXTRA_FILE),
+        save(context, EVENT_CONTEXT_FILE),
     ]
 
 
