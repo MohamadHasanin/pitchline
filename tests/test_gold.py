@@ -49,7 +49,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def gold():
     """The SQL tables, plus the actions they come from and those outside the shootout."""
-    names = (*TABLES, "actions", "events_extra")
+    names = (*TABLES, "actions", "events_extra", "event_context")
     tables = {t: pd.read_parquet(GOLD_DIR / f"{t}.parquet") for t in names}
     tables["play"] = tables["actions"][tables["actions"]["period_id"] < 5]
     return tables
@@ -69,6 +69,29 @@ def test_shots_are_the_spadl_shots(gold):
     assert len(shots) == actions["type_name"].isin(SHOTS).sum()
     assert not shots.duplicated(["game_id", "event_id"]).any()
     assert shots.loc[shots["period_id"] < 5, "vaep"].notna().all()
+
+
+def test_shot_context_comes_from_event_context(gold):
+    """Shots with a usable freeze frame carry its columns unchanged; the others have none."""
+    cols = ["opponents_in_cone", "nearest_opponent", "keeper_x", "keeper_y"]
+    keys = ["game_id", "event_id"]
+    shots = gold["shots"].merge(gold["event_context"][keys], on=keys, how="left", indicator=True)
+    framed = shots["_merge"] == "both"
+    assert framed.mean() > 0.9
+    assert shots.loc[~framed, cols].isna().all().all()
+    both = gold["shots"].merge(gold["event_context"], on=keys, suffixes=("", "_ctx"))
+    for c in cols:
+        pd.testing.assert_series_equal(
+            both[c], both[f"{c}_ctx"], check_names=False, check_dtype=False
+        )
+
+
+def test_shots_through_more_opponents_have_lower_xg_and_are_blocked_more(gold):
+    shots = gold["shots"][gold["shots"]["opponents_in_cone"].notna()]
+    open_cone = shots["opponents_in_cone"] <= 1
+    assert shots.loc[open_cone, "xg"].mean() > shots.loc[~open_cone, "xg"].mean()
+    blocked = shots["result"] == "blocked"
+    assert blocked[open_cone].mean() < blocked[~open_cone].mean()
 
 
 def test_passes_are_the_spadl_passes(gold):
