@@ -14,6 +14,11 @@ PASSES = (
     "corner_short", "corner_crossed", "goalkick",
 )  # fmt: skip
 MIN_MINUTES = 180  # as in player_totals.sql
+MIN_FRAMED = 50  # as in player_totals.sql
+FRAMED = [  # player_match 360 counts (step 4)
+    "framed_passes", "opponents_bypassed", "line_breaking_passes", "framed_receipts",
+    "receipts_under_pressure", "receipts_between_lines",
+]  # fmt: skip
 ON_BALL = [  # player_match columns built from SPADL actions in step 8
     "npg", "npxg", "penalties", "penalties_scored", "take_ons", "take_ons_completed",
     "progressive_carries", "carry_distance", "passes_into_final_third", "passes_into_box",
@@ -186,12 +191,29 @@ def test_player_totals_add_up_to_player_match(gold):
         "minutes", "goals", "xg", "passes", "xt", "vaep", *COUNTS, "goals_conceded",
         "backward_passes", "backward_passes_completed", "backward_xt_following",
         "xg_chain", "xg_buildup", "assists", "key_passes", "xa", "yellow_cards", "red_cards",
-        *ON_BALL, *EXTRA,
+        *ON_BALL, *EXTRA, *FRAMED,
     ]  # fmt: skip
     sums = gold["player_match"].groupby("player_id")[columns].sum()
     totals = gold["player_totals"].set_index("player_id")
     for column in columns:
         assert totals[column].to_numpy() == pytest.approx(sums.loc[totals.index, column].to_numpy())
+
+
+def test_360_rates_are_per_framed_event_and_need_enough_of_them(gold):
+    totals = gold["player_totals"]
+    space = gold["player_match"].groupby("player_id")["receipt_space"].sum()[totals["player_id"]]
+    rates = {  # rate -> (numerator, denominator)
+        "opponents_bypassed_per_pass": (totals["opponents_bypassed"], totals["framed_passes"]),
+        "line_breaking_share": (totals["line_breaking_passes"], totals["framed_passes"]),
+        "under_pressure_share": (totals["receipts_under_pressure"], totals["framed_receipts"]),
+        "between_lines_share": (totals["receipts_between_lines"], totals["framed_receipts"]),
+        "space_on_receipt": (space.to_numpy(), totals["framed_receipts"]),
+    }
+    for rate, (numerator, denominator) in rates.items():
+        enough = denominator >= MIN_FRAMED
+        assert totals.loc[~enough, rate].isna().all()
+        expected = (numerator / denominator)[enough].to_numpy()
+        assert totals.loc[enough, rate].to_numpy() == pytest.approx(expected)
 
 
 def test_per_90_is_total_over_minutes(gold):
