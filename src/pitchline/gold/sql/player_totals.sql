@@ -7,8 +7,8 @@
 -- Possession adjustment, per match before summing, as if the match had been 50/50:
 --   attacking counts (not VAEP, which already reflects the situation) x 0.5 / own share
 --   defensive counts x 0.5 / the opponent's share
--- The 360 figures (see player_match.sql) are rates per framed pass or receipt, not per 90:
--- how many events have a usable freeze frame varies by match. They're missing below
+-- The 360 figures (see player_match.sql) are rates per framed pass, carry or receipt, not
+-- per 90: how many events have a usable freeze frame varies by match. They're missing below
 -- settings.min_framed events.
 WITH settings AS (
     SELECT
@@ -128,7 +128,13 @@ totals AS (  -- per player per match, as in player_match.sql
         -- 360, as in player_match.sql
         count(*) FILTER (is_pass AND opponents_bypassed IS NOT NULL) AS framed_passes,
         coalesce(sum(opponents_bypassed) FILTER (is_pass AND result_name = 'success'), 0)
-            AS opponents_bypassed,
+            AS opponents_bypassed_by_passes,  -- by his completed passes
+        -- carries (SPADL dribbles) with a usable freeze frame, and those they bypassed
+        count(*) FILTER (type_name = 'dribble' AND opponents_bypassed IS NOT NULL)
+            AS framed_carries,
+        coalesce(
+            sum(opponents_bypassed) FILTER (type_name = 'dribble' AND result_name = 'success'), 0
+        ) AS opponents_bypassed_by_carries,
         count(*) FILTER (
             type_name IN ('pass', 'cross') AND result_name = 'success' AND opponents_bypassed >= 3
         ) AS line_breaking_passes
@@ -345,7 +351,9 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         coalesce(sum(npxg), 0) AS npxg,
         coalesce(sum(carry_distance), 0) AS carry_distance,
         coalesce(sum(framed_passes), 0)::BIGINT AS framed_passes,
-        coalesce(sum(opponents_bypassed), 0)::BIGINT AS opponents_bypassed,
+        coalesce(sum(opponents_bypassed_by_passes), 0)::BIGINT AS opponents_bypassed_by_passes,
+        coalesce(sum(framed_carries), 0)::BIGINT AS framed_carries,
+        coalesce(sum(opponents_bypassed_by_carries), 0)::BIGINT AS opponents_bypassed_by_carries,
         coalesce(sum(line_breaking_passes), 0)::BIGINT AS line_breaking_passes,
         coalesce(sum(framed_receipts), 0)::BIGINT AS framed_receipts,
         coalesce(sum(receipts_under_pressure), 0)::BIGINT AS receipts_under_pressure,
@@ -446,15 +454,20 @@ SELECT
     -- share of shots on target faced that were saved; goalkeepers only
     CASE WHEN pos.position_group = 'Goalkeeper'
         THEN p.saves / nullif(p.saves + p.goals_conceded, 0) END AS save_pct,
-    -- 360: totals, and rates per framed pass or receipt (missing below settings.min_framed)
+    -- 360: totals, and rates per framed event (missing below settings.min_framed)
     p.framed_passes,
-    p.opponents_bypassed,  -- by his completed passes
+    p.opponents_bypassed_by_passes,  -- by his completed passes
+    p.framed_carries,
+    p.opponents_bypassed_by_carries,
     p.line_breaking_passes,  -- completed, open play, 3 or more opponents bypassed
     p.framed_receipts,
     p.receipts_under_pressure,  -- nearest opponent within 3 m
     p.receipts_between_lines,
     CASE WHEN p.framed_passes >= s.min_framed
-        THEN p.opponents_bypassed / p.framed_passes END AS opponents_bypassed_per_pass,
+        THEN p.opponents_bypassed_by_passes / p.framed_passes END AS opponents_bypassed_per_pass,
+    CASE WHEN p.framed_carries >= s.min_framed
+        THEN p.opponents_bypassed_by_carries / p.framed_carries END
+        AS opponents_bypassed_per_carry,
     CASE WHEN p.framed_passes >= s.min_framed
         THEN p.line_breaking_passes / p.framed_passes END AS line_breaking_share,
     CASE WHEN p.framed_receipts >= s.min_framed

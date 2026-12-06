@@ -41,6 +41,13 @@ def test_opponents_goal_side_and_behind_the_ball_leave_out_the_keeper():
     assert (row["opponents_goal_side"], row["opponents_behind"]) == (1, 1)
 
 
+def test_goal_side_is_measured_to_the_nearest_point_of_the_goal():
+    """A defender on the goal line beside the post, ball 6 m out: 8 m from the goal's centre,
+    but 4.3 m from its nearest point, so he is goal side."""
+    row = event_context(*one_event(99, 34, [(False, False, 105, 26)])).iloc[0]
+    assert (row["opponents_goal_side"], row["opponents_behind"]) == (1, 0)
+
+
 def test_a_pass_bypasses_the_opponents_it_goes_past():
     players = [(False, False, 60, 34), (False, False, 70, 20), (False, False, 95, 34)]
     row = event_context(*one_event(50, 34, players, end=(80, 34))).iloc[0]

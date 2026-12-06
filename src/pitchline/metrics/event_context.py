@@ -6,7 +6,8 @@ player's side, so those, and the few others anchored elsewhere, are left out.
 
 Every frame shows only the players the camera saw, and the off-ball players have no identity,
 so counts are of visible opponents. Distances are in metres, in the acting team's frame
-(attacking left to right, goal centre at (105, 34)).
+(attacking left to right, goal centre at (105, 34)); "goal side" is measured to the nearest
+point of the goal.
 """
 
 import numpy as np
@@ -51,8 +52,9 @@ class EventContextSchema(pa.DataFrameModel):
 
 
 def to_goal(x: pd.Series, y: pd.Series) -> pd.Series:
-    """Distance to the centre of the opponents' goal."""
-    return np.hypot(GOAL[0] - x, GOAL[1] - y)
+    """Distance to the nearest point of the opponents' goal, between the posts (as Hudl
+    StatsBomb's Players Bypassed measures goal side)."""
+    return np.hypot(GOAL[0] - x, y - np.clip(y, *POSTS))
 
 
 def in_cone(px, py, bx, by) -> pd.Series:

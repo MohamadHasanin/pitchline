@@ -16,8 +16,9 @@ PASSES = (
 MIN_MINUTES = 180  # as in player_totals.sql
 MIN_FRAMED = 50  # as in player_totals.sql
 FRAMED = [  # player_match 360 counts (step 4)
-    "framed_passes", "opponents_bypassed", "line_breaking_passes", "framed_receipts",
-    "receipts_under_pressure", "receipts_between_lines",
+    "framed_passes", "opponents_bypassed_by_passes", "line_breaking_passes", "framed_carries",
+    "opponents_bypassed_by_carries", "framed_receipts", "receipts_under_pressure",
+    "receipts_between_lines",
 ]  # fmt: skip
 ON_BALL = [  # player_match columns built from SPADL actions in step 8
     "npg", "npxg", "penalties", "penalties_scored", "take_ons", "take_ons_completed",
@@ -116,8 +117,23 @@ def test_player_360_pass_counts_add_up_to_the_passes(gold):
     assert players["framed_passes"].sum() == framed.sum()
     assert players["line_breaking_passes"].sum() == passes["is_line_breaking"].eq(True).sum()
     done = passes["is_complete"]
-    assert players["opponents_bypassed"].sum() == passes.loc[done, "opponents_bypassed"].sum()
+    bypassed = passes.loc[done, "opponents_bypassed"].sum()
+    assert players["opponents_bypassed_by_passes"].sum() == bypassed
     assert passes.loc[~framed, "is_line_breaking"].isna().all()
+
+
+def test_player_carry_counts_add_up_to_the_framed_carries(gold):
+    keys = ["game_id", "event_id"]
+    carries = gold["play"][gold["play"]["type_name"] == "dribble"]
+    carries = carries.rename(columns={"original_event_id": "event_id"})
+    framed = carries.merge(gold["event_context"], on=keys)
+    players = gold["player_match"]
+    assert players["framed_carries"].sum() == len(framed)
+    done = framed["result_name"] == "success"
+    assert (
+        players["opponents_bypassed_by_carries"].sum()
+        == framed.loc[done, "opponents_bypassed"].sum()
+    )
 
 
 def test_passes_are_the_spadl_passes(gold):
@@ -213,7 +229,14 @@ def test_360_rates_are_per_framed_event_and_need_enough_of_them(gold):
     totals = gold["player_totals"]
     space = gold["player_match"].groupby("player_id")["receipt_space"].sum()[totals["player_id"]]
     rates = {  # rate -> (numerator, denominator)
-        "opponents_bypassed_per_pass": (totals["opponents_bypassed"], totals["framed_passes"]),
+        "opponents_bypassed_per_pass": (
+            totals["opponents_bypassed_by_passes"],
+            totals["framed_passes"],
+        ),
+        "opponents_bypassed_per_carry": (
+            totals["opponents_bypassed_by_carries"],
+            totals["framed_carries"],
+        ),
         "line_breaking_share": (totals["line_breaking_passes"], totals["framed_passes"]),
         "under_pressure_share": (totals["receipts_under_pressure"], totals["framed_receipts"]),
         "between_lines_share": (totals["receipts_between_lines"], totals["framed_receipts"]),

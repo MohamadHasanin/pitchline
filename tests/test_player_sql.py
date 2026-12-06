@@ -146,17 +146,22 @@ def test_pressures_and_fouls_won_come_from_events_extra():
 
 
 @pytest.mark.parametrize(
-    "player, framed, bypassed, line_breaking",
+    "player, passes, by_passes, line_breaking, carries, by_carries",
     [
-        ("p1", 1, 3, 1),  # completed, 3 bypassed: line-breaking
-        ("p2", 1, 2, 0),  # only 2 bypassed
-        ("p4", 0, 0, 0),  # a carry with a frame isn't a pass
+        ("p1", 1, 3, 1, 0, 0),  # a completed pass bypassing 3: line-breaking
+        ("p2", 1, 2, 0, 0, 0),  # only 2 bypassed; his carry has no frame
+        ("p4", 0, 0, 0, 1, 5),  # a framed carry: counted as a carry, not a pass
     ],
 )
-def test_line_breaking_passes(player, framed, bypassed, line_breaking):
+def test_opponents_bypassed_by_passes_and_carries(
+    player, passes, by_passes, line_breaking, carries, by_carries
+):
     row = run_player_match().loc[player]
-    cols = ["framed_passes", "opponents_bypassed", "line_breaking_passes"]
-    assert row[cols].tolist() == [framed, bypassed, line_breaking]
+    cols = [
+        "framed_passes", "opponents_bypassed_by_passes", "line_breaking_passes",
+        "framed_carries", "opponents_bypassed_by_carries",
+    ]  # fmt: skip
+    assert row[cols].tolist() == [passes, by_passes, line_breaking, carries, by_carries]
 
 
 @pytest.mark.parametrize(

@@ -111,10 +111,17 @@ totals AS (
         count(*) FILTER (type_name = 'keeper_claim') AS claims,
         count(*) FILTER (type_name = 'keeper_punch') AS punches,
         count(*) FILTER (type_name = 'keeper_pick_up') AS pick_ups,
-        -- 360, passes with a usable freeze frame: rates divide by framed_passes
+        -- 360: passes with a usable freeze frame (rates divide by framed_passes); bypassed
+        -- opponents as Hudl StatsBomb's Players Bypassed, split into passes and carries
         count(*) FILTER (is_pass AND opponents_bypassed IS NOT NULL) AS framed_passes,
         coalesce(sum(opponents_bypassed) FILTER (is_pass AND result_name = 'success'), 0)
-            AS opponents_bypassed,  -- by his completed passes
+            AS opponents_bypassed_by_passes,  -- by his completed passes
+        -- carries (SPADL dribbles) with a usable freeze frame, and those they bypassed
+        count(*) FILTER (type_name = 'dribble' AND opponents_bypassed IS NOT NULL)
+            AS framed_carries,
+        coalesce(
+            sum(opponents_bypassed) FILTER (type_name = 'dribble' AND result_name = 'success'), 0
+        ) AS opponents_bypassed_by_carries,
         -- as is_line_breaking in passes.sql: completed, open play, 3 or more bypassed
         count(*) FILTER (
             type_name IN ('pass', 'cross') AND result_name = 'success' AND opponents_bypassed >= 3
@@ -296,7 +303,9 @@ SELECT
     coalesce(d.pressures, 0) AS pressures,
     coalesce(d.counterpressures, 0) AS counterpressures,
     coalesce(t.framed_passes, 0) AS framed_passes,
-    coalesce(t.opponents_bypassed, 0) AS opponents_bypassed,
+    coalesce(t.opponents_bypassed_by_passes, 0) AS opponents_bypassed_by_passes,
+    coalesce(t.framed_carries, 0) AS framed_carries,
+    coalesce(t.opponents_bypassed_by_carries, 0) AS opponents_bypassed_by_carries,
     coalesce(t.line_breaking_passes, 0) AS line_breaking_passes,
     coalesce(r.framed_receipts, 0) AS framed_receipts,
     coalesce(r.receipts_under_pressure, 0) AS receipts_under_pressure,
