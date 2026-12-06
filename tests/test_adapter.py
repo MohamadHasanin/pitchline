@@ -1,10 +1,27 @@
 import json
 
+import numpy as np
 import pandas as pd
 import pytest
 
-from pitchline.adapters.statsbomb import LINEUPS_DIR, MATCHES_FILE, SILVER_DIR, SOURCE
-from pitchline.schema import EventSchema, LineupSchema, MatchSchema
+from pitchline.adapters.statsbomb import (
+    FRAMES_DIR,
+    LINEUPS_DIR,
+    MATCHES_FILE,
+    SILVER_DIR,
+    SOURCE,
+)
+from pitchline.ingest.statsbomb import RAW_DIR
+from pitchline.schema import (
+    PITCH_LENGTH,
+    PITCH_WIDTH,
+    EventSchema,
+    FreezeFrameSchema,
+    LineupSchema,
+    MatchSchema,
+)
+
+OFF_PITCH = 10.0  # metres: StatsBomb estimates players just outside the camera's view
 
 pytestmark = pytest.mark.skipif(
     not SILVER_DIR.exists(), reason="no silver data, run `make silver` first"
@@ -92,3 +109,31 @@ def test_sent_off_players_leave_the_pitch_at_their_card(match):
             c["period"],
             pytest.approx(c["timestamp_s"]),
         )
+
+
+def test_freeze_frames_pass_schema_with_one_actor_each(match):
+    frames = pd.read_parquet(FRAMES_DIR / f"{match['match_id']}.parquet")
+    FreezeFrameSchema.validate(frames)
+    assert (frames.groupby("event_id")["actor"].sum() == 1).all()
+    assert frames["x"].between(-OFF_PITCH, PITCH_LENGTH + OFF_PITCH).all()
+    assert frames["y"].between(-OFF_PITCH, PITCH_WIDTH + OFF_PITCH).all()
+
+
+def test_freeze_frames_belong_to_silver_events(match):
+    """Except StatsBomb's 'Own Goal For', which silver leaves out: it keeps the own goal once."""
+    frames = pd.read_parquet(FRAMES_DIR / f"{match['match_id']}.parquet")
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    missing = set(frames["event_id"]) - set(events["event_id"])
+    raw = json.loads((RAW_DIR / f"events/{match['match_id']}.json").read_bytes())
+    assert {e["type"]["name"] for e in raw if e["id"] in missing} <= {"Own Goal For"}
+
+
+def test_passers_stand_where_their_pass_starts(match):
+    """Frames share the events' coordinates and direction: the actor of a pass is at its start
+    (other events, such as duels, can have a frame from the other player's side)."""
+    frames = pd.read_parquet(FRAMES_DIR / f"{match['match_id']}.parquet")
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    passes = events[events["event_type"] == "pass"][["event_id", "x", "y"]]
+    actors = frames[frames["actor"]].merge(passes, on="event_id", suffixes=("", "_pass"))
+    gap = np.hypot(actors["x"] - actors["x_pass"], actors["y"] - actors["y_pass"])
+    assert len(actors) > 0 and (gap <= 2).mean() > 0.99

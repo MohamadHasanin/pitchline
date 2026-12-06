@@ -109,3 +109,25 @@ class MatchSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["source", "match_id"]
+
+
+class FreezeFrameSchema(pa.DataFrameModel):
+    """One row per player visible in an event's freeze frame (e.g. StatsBomb 360): a snapshot of
+    where the players the camera saw stood at that moment. Off-ball players have no identity:
+    only their side and role. Coordinates are in the event's frame: the acting team attacks
+    left to right."""
+
+    source: Series[str]
+    match_id: Series[str]
+    event_id: Series[str]  # the event the frame belongs to
+    player_index: Series[int] = pa.Field(ge=0)  # order within the frame
+    teammate: Series[bool]  # on the acting team's side
+    actor: Series[bool]  # the player on the ball (the event's player)
+    keeper: Series[bool]
+    x: Series[float]
+    y: Series[float]
+
+    class Config:
+        strict = True
+        coerce = True
+        unique = ["source", "match_id", "event_id", "player_index"]

@@ -1,5 +1,6 @@
-"""Convert raw StatsBomb files into canonical silver tables: events (EventSchema) and lineups
-(LineupSchema), one Parquet file per match each, and the matches (MatchSchema) in one file."""
+"""Convert raw StatsBomb files into canonical silver tables: events (EventSchema), lineups
+(LineupSchema) and 360 freeze frames (FreezeFrameSchema), one Parquet file per match each, and
+the matches (MatchSchema) in one file."""
 
 import json
 from pathlib import Path
@@ -24,14 +25,24 @@ from kloppy.domain import (
     Point,
     PositionType,
     SetPieceQualifier,
+    StatsBombCoordinateSystem,
 )
+from kloppy.infra.serializers.event.statsbomb.helpers import parse_coordinates
 
 from pitchline.ingest.statsbomb import MATCHES, RAW_DIR
-from pitchline.schema import PITCH_LENGTH, PITCH_WIDTH, EventSchema, LineupSchema, MatchSchema
+from pitchline.schema import (
+    PITCH_LENGTH,
+    PITCH_WIDTH,
+    EventSchema,
+    FreezeFrameSchema,
+    LineupSchema,
+    MatchSchema,
+)
 
 SOURCE = "statsbomb"
 SILVER_DIR = Path("data/silver/events") / SOURCE
 LINEUPS_DIR = Path("data/silver/lineups") / SOURCE
+FRAMES_DIR = Path("data/silver/freeze_frames") / SOURCE
 MATCHES_FILE = Path("data/silver/matches") / f"{SOURCE}.parquet"
 SHOOTOUT = 5  # period id of the penalty shootout
 SENT_OFF = (CardType.SECOND_YELLOW, CardType.RED)
@@ -53,6 +64,9 @@ SUCCESS_RESULTS = {"COMPLETE", "GOAL", "WON", "SUCCESS"}
 # Values within this many metres of an edge are moved onto it; anything further is left
 # unchanged so EventSchema rejects it as a real error.
 EDGE_TOLERANCE = 1.0
+
+# StatsBomb's own 120 x 80 yard pitch, for converting 360 points the way kloppy converts events
+STATSBOMB_PITCH = StatsBombCoordinateSystem().pitch_dimensions
 
 
 def load_match(match_id: int) -> EventDataset:
@@ -272,6 +286,47 @@ def to_matches(matches: list[dict]) -> pd.DataFrame:
     )
 
 
+def xy_fidelity(raw_events: list[dict]) -> int:
+    """StatsBomb's location precision, as kloppy decides it: 2 (0.1-yard cells) if any non-shot
+    location has decimals, else 1 (1-yard cells)."""
+    for e in raw_events:
+        if "location" in e and e["type"]["name"] != "Shot":
+            x, y = e["location"][:2]
+            if not (x.is_integer() and y.is_integer()):
+                return 2
+    return 1
+
+
+def to_freeze_frames(match_id: int) -> pd.DataFrame:
+    """One row per player in each event's 360 freeze frame, read from the raw file. kloppy would
+    swap a shot's 360 frame for the event data's own shot frame (other players, with names), so
+    the raw points are converted here exactly as kloppy converts event locations: the
+    half-cell offset, then StatsBomb's pitch to the canonical one. Frames, like event
+    locations, are already in the acting team's direction."""
+    raw_events = json.loads((RAW_DIR / f"events/{match_id}.json").read_bytes())
+    fidelity = xy_fidelity(raw_events)
+    frames = json.loads((RAW_DIR / f"three-sixty/{match_id}.json").read_bytes())
+    rows = []
+    for frame in frames:
+        for i, player in enumerate(frame["freeze_frame"]):
+            cell = parse_coordinates(player["location"], fidelity)
+            point = PITCH.from_metric_base(STATSBOMB_PITCH.to_metric_base(cell))
+            rows.append(
+                {
+                    "source": SOURCE,
+                    "match_id": str(match_id),
+                    "event_id": frame["event_uuid"],
+                    "player_index": i,
+                    "teammate": player["teammate"],
+                    "actor": player["actor"],
+                    "keeper": player["keeper"],
+                    "x": point.x,
+                    "y": point.y,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 def save(table: pd.DataFrame, path: Path) -> Path:
     """Write a table as Parquet; atomic, so a crash never leaves a partial file at `path`."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -282,13 +337,15 @@ def save(table: pd.DataFrame, path: Path) -> Path:
 
 
 def write_match(match_id: int) -> list[Path]:
-    """Convert one match, validate its events and lineups, and write them as Parquet."""
+    """Convert one match, validate its events, lineups and freeze frames, and write them."""
     dataset = load_match(match_id)
     events = EventSchema.validate(to_canonical(dataset, match_id))
     lineups = LineupSchema.validate(to_lineups(dataset, match_id))
+    frames = FreezeFrameSchema.validate(to_freeze_frames(match_id))
     return [
         save(events, SILVER_DIR / f"{match_id}.parquet"),
         save(lineups, LINEUPS_DIR / f"{match_id}.parquet"),
+        save(frames, FRAMES_DIR / f"{match_id}.parquet"),
     ]
 
 

@@ -7,7 +7,14 @@
 -- Possession adjustment, per match before summing, as if the match had been 50/50:
 --   attacking counts (not VAEP, which already reflects the situation) x 0.5 / own share
 --   defensive counts x 0.5 / the opponent's share
-WITH settings AS (SELECT 180 AS min_minutes),  -- two full matches; less is too noisy per 90
+-- The 360 figures (see player_match.sql) are rates per framed pass, carry or receipt, not
+-- per 90: how many events have a usable freeze frame varies by match. They're missing below
+-- settings.min_framed events.
+WITH settings AS (
+    SELECT
+        180 AS min_minutes,  -- two full matches; less is too noisy per 90
+        50 AS min_framed  -- framed passes or receipts: a share's error is then about +-6 points
+),
 acts AS (  -- as in player_match.sql
     SELECT
         a.*,
@@ -49,9 +56,12 @@ acts AS (  -- as in player_match.sql
                 AND lead(a.player_id, 1) OVER team_moves = lead(a.player_id, 2) OVER team_moves
             ),
             false
-        ) AS is_key_pass
+        ) AS is_key_pass,
+        c.opponents_bypassed  -- missing when the action has no usable freeze frame
     FROM actions AS a
     LEFT JOIN events AS e ON e.match_id = a.game_id AND e.event_id = a.original_event_id
+    LEFT JOIN event_context AS c
+        ON c.game_id = a.game_id AND c.event_id = a.original_event_id
     LEFT JOIN (  -- each shot names the pass that set it up
         SELECT match_id, json_extract_string(extra, '$.key_pass_id') AS pass_id, xg AS xa
         FROM events
@@ -114,7 +124,20 @@ totals AS (  -- per player per match, as in player_match.sql
         count(*) FILTER (type_name = 'keeper_save') AS saves,
         count(*) FILTER (type_name = 'keeper_claim') AS claims,
         count(*) FILTER (type_name = 'keeper_punch') AS punches,
-        count(*) FILTER (type_name = 'keeper_pick_up') AS pick_ups
+        count(*) FILTER (type_name = 'keeper_pick_up') AS pick_ups,
+        -- 360, as in player_match.sql
+        count(*) FILTER (is_pass AND opponents_bypassed IS NOT NULL) AS framed_passes,
+        coalesce(sum(opponents_bypassed) FILTER (is_pass AND result_name = 'success'), 0)
+            AS opponents_bypassed_by_passes,  -- by his completed passes
+        -- carries (SPADL dribbles) with a usable freeze frame, and those they bypassed
+        count(*) FILTER (type_name = 'dribble' AND opponents_bypassed IS NOT NULL)
+            AS framed_carries,
+        coalesce(
+            sum(opponents_bypassed) FILTER (type_name = 'dribble' AND result_name = 'success'), 0
+        ) AS opponents_bypassed_by_carries,
+        count(*) FILTER (
+            type_name IN ('pass', 'cross') AND result_name = 'success' AND opponents_bypassed >= 3
+        ) AS line_breaking_passes
     FROM acts
     GROUP BY game_id, player_id
 ),
@@ -204,6 +227,21 @@ duties AS (  -- as in player_match.sql, from events_extra: duels in the air, los
     WHERE period_id < 5
     GROUP BY game_id, player_id
 ),
+receipts AS (  -- 360: the ball receipts with a usable freeze frame, as in player_match.sql
+    SELECT
+        e.match_id AS game_id,
+        e.player_id,
+        count(*) AS framed_receipts,
+        count(*) FILTER (c.nearest_opponent <= 3) AS receipts_under_pressure,
+        count(*) FILTER (
+            e.x < c.defensive_line_x AND c.opponents_goal_side <= 5 AND c.opponents_behind >= 2
+        ) AS receipts_between_lines,
+        coalesce(sum(c.nearest_opponent), 0) AS receipt_space
+    FROM events AS e
+    JOIN event_context AS c ON c.game_id = e.match_id AND c.event_id = e.event_id
+    WHERE json_extract_string(e.extra, '$.type') = 'Ball Receipt*' AND e.period < 5
+    GROUP BY e.match_id, e.player_id
+),
 shares AS (  -- each team's share of the time either team had the ball, as in team_match.sql
     SELECT
         game_id,
@@ -231,7 +269,8 @@ per_match AS (  -- every appearance, with the match's adjustment factors
         ch.xg_buildup,
         k.yellow_cards,
         k.red_cards,
-        d.* EXCLUDE (game_id, player_id)
+        d.* EXCLUDE (game_id, player_id),
+        r.* EXCLUDE (game_id, player_id)
     FROM lineups AS l
     JOIN shares AS s ON s.game_id = l.match_id AND s.team_id = l.team_id
     LEFT JOIN totals AS t ON t.game_id = l.match_id AND t.player_id = l.player_id
@@ -239,6 +278,7 @@ per_match AS (  -- every appearance, with the match's adjustment factors
     LEFT JOIN chains AS ch ON ch.game_id = l.match_id AND ch.player_id = l.player_id
     LEFT JOIN cards AS k ON k.game_id = l.match_id AND k.player_id = l.player_id
     LEFT JOIN duties AS d ON d.game_id = l.match_id AND d.player_id = l.player_id
+    LEFT JOIN receipts AS r ON r.game_id = l.match_id AND r.player_id = l.player_id
 ),
 positions AS (  -- the position group a player spent most minutes in
     SELECT player_id, arg_max(position_group, group_minutes) AS position_group
@@ -310,6 +350,15 @@ players AS (  -- totals over all matches (counts cast back: DuckDB sums them as
         coalesce(sum(counterpressures), 0)::BIGINT AS counterpressures,
         coalesce(sum(npxg), 0) AS npxg,
         coalesce(sum(carry_distance), 0) AS carry_distance,
+        coalesce(sum(framed_passes), 0)::BIGINT AS framed_passes,
+        coalesce(sum(opponents_bypassed_by_passes), 0)::BIGINT AS opponents_bypassed_by_passes,
+        coalesce(sum(framed_carries), 0)::BIGINT AS framed_carries,
+        coalesce(sum(opponents_bypassed_by_carries), 0)::BIGINT AS opponents_bypassed_by_carries,
+        coalesce(sum(line_breaking_passes), 0)::BIGINT AS line_breaking_passes,
+        coalesce(sum(framed_receipts), 0)::BIGINT AS framed_receipts,
+        coalesce(sum(receipts_under_pressure), 0)::BIGINT AS receipts_under_pressure,
+        coalesce(sum(receipts_between_lines), 0)::BIGINT AS receipts_between_lines,
+        coalesce(sum(receipt_space), 0) AS receipt_space,
         coalesce(sum(goals * attack_factor), 0) AS goals_padj,
         coalesce(sum(xg * attack_factor), 0) AS xg_padj,
         coalesce(sum(shots * attack_factor), 0) AS shots_padj,
@@ -405,6 +454,29 @@ SELECT
     -- share of shots on target faced that were saved; goalkeepers only
     CASE WHEN pos.position_group = 'Goalkeeper'
         THEN p.saves / nullif(p.saves + p.goals_conceded, 0) END AS save_pct,
+    -- 360: totals, and rates per framed event (missing below settings.min_framed)
+    p.framed_passes,
+    p.opponents_bypassed_by_passes,  -- by his completed passes
+    p.framed_carries,
+    p.opponents_bypassed_by_carries,
+    p.line_breaking_passes,  -- completed, open play, 3 or more opponents bypassed
+    p.framed_receipts,
+    p.receipts_under_pressure,  -- nearest opponent within 3 m
+    p.receipts_between_lines,
+    CASE WHEN p.framed_passes >= s.min_framed
+        THEN p.opponents_bypassed_by_passes / p.framed_passes END AS opponents_bypassed_per_pass,
+    CASE WHEN p.framed_carries >= s.min_framed
+        THEN p.opponents_bypassed_by_carries / p.framed_carries END
+        AS opponents_bypassed_per_carry,
+    CASE WHEN p.framed_passes >= s.min_framed
+        THEN p.line_breaking_passes / p.framed_passes END AS line_breaking_share,
+    CASE WHEN p.framed_receipts >= s.min_framed
+        THEN p.receipts_under_pressure / p.framed_receipts END AS under_pressure_share,
+    CASE WHEN p.framed_receipts >= s.min_framed
+        THEN p.receipts_between_lines / p.framed_receipts END AS between_lines_share,
+    -- mean metres to the nearest opponent when he receives
+    CASE WHEN p.framed_receipts >= s.min_framed
+        THEN p.receipt_space / p.framed_receipts END AS space_on_receipt,
     -- per 90 minutes
     p.goals / p.minutes * 90 AS goals_p90,
     p.xg / p.minutes * 90 AS xg_p90,
@@ -473,4 +545,5 @@ SELECT
     p.aerials_won_padj / p.minutes * 90 AS aerials_won_padj_p90
 FROM players AS p
 JOIN positions AS pos ON pos.player_id = p.player_id
+CROSS JOIN settings AS s
 ORDER BY p.team_name, p.minutes DESC
