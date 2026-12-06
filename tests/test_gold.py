@@ -3,7 +3,7 @@ import json
 import pandas as pd
 import pytest
 
-from pitchline.adapters.statsbomb import SILVER_DIR
+from pitchline.adapters.statsbomb import FRAMES_DIR, SILVER_DIR
 from pitchline.gold.run import GOLD_DIR, run
 from pitchline.metrics.events_extra import EventsExtraSchema
 
@@ -74,6 +74,16 @@ def test_shots_are_the_spadl_shots(gold):
     assert len(shots) == actions["type_name"].isin(SHOTS).sum()
     assert not shots.duplicated(["game_id", "event_id"]).any()
     assert shots.loc[shots["period_id"] < 5, "vaep"].notna().all()
+
+
+def test_event_context_keeps_most_frames_and_only_real_ones(gold):
+    """One row per usable frame: its actor stands at the event (paired events' shared frames
+    are left out), so most frames are kept, and every row has a frame."""
+    frames = pd.read_parquet(FRAMES_DIR, columns=["match_id", "event_id"]).drop_duplicates()
+    context = gold["event_context"]
+    keys = set(zip(frames["match_id"], frames["event_id"], strict=True))
+    assert set(zip(context["game_id"], context["event_id"], strict=True)) <= keys
+    assert len(context) / len(keys) > 0.9
 
 
 def test_shot_context_comes_from_event_context(gold):
