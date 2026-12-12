@@ -1,0 +1,105 @@
+"""What every report page needs besides the gold tables: the team asked for by name, how much
+of the tournament it covers, and the score at any moment (game state). The penalty shootout
+(period 5) is left out everywhere, as in the gold tables."""
+
+import json
+
+import pandas as pd
+
+from pitchline.adapters.statsbomb import LINEUPS_DIR, MATCHES_FILE, SILVER_DIR
+from pitchline.gold.run import GOLD_DIR
+
+SHOOTOUT = 5
+
+
+def gold(table: str) -> pd.DataFrame:
+    """A gold table, e.g. gold("team_match")."""
+    return pd.read_parquet(GOLD_DIR / f"{table}.parquet")
+
+
+def teams() -> pd.Series:
+    """Every team's name, by team id."""
+    lineups = pd.read_parquet(LINEUPS_DIR, columns=["team_id", "team_name"]).drop_duplicates()
+    return lineups.set_index("team_id")["team_name"].sort_values()
+
+
+def find_team(name: str) -> tuple[str, str]:
+    """(team id, name as in the data) for a name given in any case, e.g. "spain"; an unknown
+    name lists the valid ones."""
+    names = teams()
+    found = names[names.str.casefold() == name.strip().casefold()]
+    if found.empty:
+        raise ValueError(f"no team called {name!r}; choose one of: {', '.join(names)}")
+    return found.index[0], found.iloc[0]
+
+
+def matches(team_id: str) -> pd.DataFrame:
+    """The team's matches in date order: opponent, stage, and both sides' starting formations,
+    seen from the team's side."""
+    table = pd.read_parquet(MATCHES_FILE)
+    sides = []
+    for us, them in (("home", "away"), ("away", "home")):
+        mine = table[table[f"{us}_team_id"] == team_id]
+        sides.append(
+            pd.DataFrame(
+                {
+                    "match_id": mine["match_id"],
+                    "match_date": mine["match_date"],
+                    "stage": mine["stage"],
+                    "is_home": us == "home",
+                    "opponent_id": mine[f"{them}_team_id"],
+                    "formation": mine[f"{us}_formation"],
+                    "opponent_formation": mine[f"{them}_formation"],
+                }
+            )
+        )
+    both = pd.concat(sides).sort_values("match_date").reset_index(drop=True)
+    both["opponent"] = both["opponent_id"].map(teams())
+    return both
+
+
+def events() -> pd.DataFrame:
+    """Silver events without the shootout."""
+    table = pd.read_parquet(SILVER_DIR)
+    return table[table["period"] < SHOOTOUT]
+
+
+def minutes_played(match_ids) -> float:
+    """Minutes of play in these matches, stoppage and extra time included."""
+    play = events()
+    play = play[play["match_id"].isin(set(match_ids))]
+    return play.groupby(["match_id", "period"])["timestamp_s"].max().sum() / 60
+
+
+def goals(play: pd.DataFrame) -> pd.DataFrame:
+    """Every goal from these events: match, when, and the team it counts for. An own goal is
+    filed under the player's own team, so it counts for the other one."""
+    result = play["extra"].map(lambda s: json.loads(s).get("result"))
+    shots = (play["event_type"] == "shot") & result.isin(["goal", "own_goal"])
+    scored = play[shots].assign(own=result[shots] == "own_goal")
+    sides = pd.read_parquet(MATCHES_FILE)[["match_id", "home_team_id", "away_team_id"]]
+    scored = scored.merge(sides, on="match_id")
+    other = scored["home_team_id"].where(scored["team_id"] != scored["home_team_id"],
+                                         scored["away_team_id"])  # fmt: skip
+    scored["for_team_id"] = other.where(scored["own"], scored["team_id"])
+    return scored[["match_id", "period", "timestamp_s", "for_team_id"]].reset_index(drop=True)
+
+
+def game_state(moments: pd.DataFrame, scored: pd.DataFrame) -> pd.Series:
+    """'leading', 'level' or 'trailing' for each moment (match_id, team_id, period,
+    timestamp_s), from the goals scored strictly before it: a goal's own shot is taken at the
+    score before it."""
+    m = moments[["match_id", "team_id", "period", "timestamp_s"]].reset_index()
+    pairs = m.merge(scored, on="match_id", suffixes=("", "_goal"))
+    before = (pairs["period_goal"] < pairs["period"]) | (
+        (pairs["period_goal"] == pairs["period"])
+        & (pairs["timestamp_s_goal"] < pairs["timestamp_s"])
+    )
+    pairs = pairs[before]
+    mine = (pairs["for_team_id"] == pairs["team_id"]).groupby(pairs["index"]).sum()
+    theirs = (pairs["for_team_id"] != pairs["team_id"]).groupby(pairs["index"]).sum()
+    margin = mine.sub(theirs, fill_value=0).reindex(m["index"], fill_value=0)
+    state = pd.Series("level", index=moments.index)
+    state[margin.to_numpy() > 0] = "leading"
+    state[margin.to_numpy() < 0] = "trailing"
+    return state
