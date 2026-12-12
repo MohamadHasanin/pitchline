@@ -103,3 +103,27 @@ def game_state(moments: pd.DataFrame, scored: pd.DataFrame) -> pd.Series:
     state[margin.to_numpy() > 0] = "leading"
     state[margin.to_numpy() < 0] = "trailing"
     return state
+
+
+def state_minutes(play: pd.DataFrame, scored: pd.DataFrame) -> pd.DataFrame:
+    """Minutes each team spent leading, level and trailing in each match: one row per
+    (match_id, team_id, state), from the period lengths in `play` and the goals in `scored`."""
+    lengths = play.groupby(["match_id", "period"])["timestamp_s"].max()
+    sides = play.groupby("match_id")["team_id"].unique()
+    rows = []
+    for match_id, team_ids in sides.items():
+        goals_in = scored[scored["match_id"] == match_id]
+        for period, length in lengths[match_id].items():
+            # the period, cut at each goal in it; each piece is played at the score so far
+            cuts = sorted(goals_in.loc[goals_in["period"] == period, "timestamp_s"])
+            for start, end in zip([0.0, *cuts], [*cuts, length], strict=True):
+                before = goals_in[
+                    (goals_in["period"] < period)
+                    | ((goals_in["period"] == period) & (goals_in["timestamp_s"] <= start))
+                ]
+                for team_id in team_ids:
+                    margin = (before["for_team_id"] == team_id).sum() * 2 - len(before)
+                    state = "leading" if margin > 0 else "trailing" if margin < 0 else "level"
+                    rows.append((match_id, team_id, state, (end - start) / 60))
+    table = pd.DataFrame(rows, columns=["match_id", "team_id", "state", "minutes"])
+    return table.groupby(["match_id", "team_id", "state"], as_index=False)["minutes"].sum()

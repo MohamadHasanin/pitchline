@@ -151,13 +151,13 @@ def footer(fig: Figure, matches: int, minutes: float) -> None:
              ha="right", va="center")  # fmt: skip
 
 
-def kpi(ax: Axes, value: str, label: str, team: str, place: int | None = None) -> None:
-    """A headline number: the value, what it is, and the team's place among the 24."""
+def kpi(ax: Axes, value: str, label: str, team: str, place: int | None = None, of: int = 24):
+    """A headline number: the value, what it is, and the team's place among the teams."""
     ax.set_axis_off()
     ax.text(0, 0.62, value, fontsize=24, weight="bold", va="center", transform=ax.transAxes)
     ax.text(0, 0.22, label, fontsize=8.5, color=MUTED, va="center", transform=ax.transAxes)
     if place is not None:
-        ax.text(0, 0.98, f"{ordinal(place)} of 24", fontsize=8, weight="semibold",
+        ax.text(0, 0.98, f"{ordinal(place)} of {of}", fontsize=8, weight="semibold",
                 color=accent(team), va="top", transform=ax.transAxes)  # fmt: skip
 
 
@@ -187,8 +187,10 @@ def team_strip(
     fmt: str = "{:.1f}",
     higher_is_better: bool | None = None,
 ) -> None:
-    """All 24 teams as dots on one axis, the subject team highlighted and labelled with its
-    value and place, and the median marked: how unusual the team is on this measure."""
+    """All teams as dots on one axis, the subject team highlighted and labelled with its value
+    and place, and the median marked: how unusual the team is on this measure. Teams without
+    a value (e.g. never behind in a match) are left out."""
+    values = values.dropna()
     x = values.to_numpy(dtype=float)
     width_pt = ax.get_window_extent().width * 72 / ax.figure.dpi
     offsets = swarm(x, width_pt, size_pt=9)
@@ -203,7 +205,7 @@ def team_strip(
     value = values[team]
     place = rank(values, team, higher_is_better)
     ax.annotate(
-        f"{fmt.format(value)} · {ordinal(place)} of 24",
+        f"{fmt.format(value)} · {ordinal(place)} of {len(values)}",
         (value, offsets[is_team][0]),
         xytext=(0, -14),
         textcoords="offset points",
