@@ -245,12 +245,7 @@ def profile(t: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
     for col in ("defensive_line_height", "defenders_near_ball", "team_length",
                 "pressing_distance"):  # fmt: skip
         out[col] = team[col].mean()
-    regains = pd.concat([
-        extra.loc[extra["event_type"] == "recovery", ["team_id", "x"]],
-        acts.loc[acts["type_name"] == "interception", ["team_id", "start_x"]].rename(
-            columns={"start_x": "x"}),
-    ])  # fmt: skip
-    out["regain_height"] = regains.groupby("team_id")["x"].mean()
+    out["regain_height"] = regains(acts, extra).groupby("team_id")["x"].mean()
     aerials = extra[extra["event_type"] == "aerial_duel"].groupby("team_id")["won"]
     out["aerial_win_rate"] = ratio(aerials.sum(), aerials.count())
     opp_possessions = against(poss, tm).groupby("defending_id")
@@ -344,6 +339,15 @@ def carries_into(acts: pd.DataFrame, zone) -> pd.Series:
     c = acts[acts["type_name"] == "dribble"]
     entering = ~zone(c["start_x"], c["start_y"]) & zone(c["end_x"], c["end_y"])
     return c[entering].groupby("team_id").size()
+
+
+def regains(acts: pd.DataFrame, extra: pd.DataFrame) -> pd.DataFrame:
+    """Where each team won the ball: recoveries and interceptions."""
+    intercepted = acts.loc[acts["type_name"] == "interception", ["team_id", "start_x", "start_y"]]
+    return pd.concat([
+        extra.loc[extra["event_type"] == "recovery", ["team_id", "x", "y"]],
+        intercepted.rename(columns={"start_x": "x", "start_y": "y"}),
+    ])  # fmt: skip
 
 
 def ball_losses(acts: pd.DataFrame, extra: pd.DataFrame) -> pd.DataFrame:

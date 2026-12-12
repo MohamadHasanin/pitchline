@@ -21,7 +21,8 @@ def test_inter_is_the_bundled_font():
 @pytest.mark.skipif(not LINEUPS_DIR.exists(), reason="no silver data, run `make silver` first")
 def test_every_team_has_a_colour():
     teams = pd.read_parquet(LINEUPS_DIR, columns=["team_name"])["team_name"]
-    assert set(teams) == set(style.TEAM_COLOURS)
+    assert set(teams) == set(style.TEAM_COLOURS) == set(style.TEAM_CODES)
+    assert all(len(code) == 3 for code in style.TEAM_CODES.values())
 
 
 @pytest.mark.parametrize(

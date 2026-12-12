@@ -5,12 +5,12 @@ import numpy as np
 import pytest
 
 from pitchline.gold.run import GOLD_DIR
-from pitchline.reports import context, in_possession, style
+from pitchline.reports import charts, context, in_possession, style
 
 
 def test_short_names():
-    assert in_possession.short_name("Rodri") == "Rodri"
-    assert in_possession.short_name("Lamine Yamal") == "Yamal"
+    assert charts.short_name("Rodri") == "Rodri"
+    assert charts.short_name("Lamine Yamal") == "Yamal"
 
 
 def test_the_pitch_puts_the_left_wing_on_the_left():

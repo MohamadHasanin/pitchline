@@ -8,35 +8,14 @@ where it loses the ball.
 
 import numpy as np
 import pandas as pd
-from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 
 from pitchline.reports import profile, style
+from pitchline.reports.charts import kpis, shade, short_name
 from pitchline.reports.context import Context
 
 OPEN_PLAY = profile.OPEN_PLAY_PASSES
 HALFWAY = 52.5
-
-
-def short_name(name: str) -> str:
-    """A label for crowded charts: the nickname if it is one word, else the last word."""
-    words = name.split()
-    return words[0] if len(words) == 1 else words[-1]
-
-
-def shade(team: str) -> LinearSegmentedColormap:
-    """Paper to the team's colour, for heatmaps."""
-    return LinearSegmentedColormap.from_list(team, [style.PAPER, style.accent(team)])
-
-
-def kpis(fig: Figure, grid, ctx: Context, keys: list[str]) -> None:
-    """A row of headline numbers with the team's place, across the top of the body."""
-    width = 12 // len(keys)
-    for i, key in enumerate(keys):
-        m = profile.BY_KEY[key]
-        place, of = ctx.place(key)
-        ax = fig.add_subplot(grid[0:2, i * width : (i + 1) * width])
-        style.kpi(ax, m.fmt.format(ctx.profile.loc[ctx.team, key]), m.label, ctx.team, place, of)
 
 
 # --- build-up

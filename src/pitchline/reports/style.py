@@ -63,6 +63,16 @@ TEAM_COLOURS = {
     "Ukraine": "#0057B7",
 }
 
+# UEFA's three-letter codes, for labels where full names don't fit
+TEAM_CODES = {
+    "Albania": "ALB", "Austria": "AUT", "Belgium": "BEL", "Croatia": "CRO",
+    "Czech Republic": "CZE", "Denmark": "DEN", "England": "ENG", "France": "FRA",
+    "Georgia": "GEO", "Germany": "GER", "Hungary": "HUN", "Italy": "ITA", "Netherlands": "NED",
+    "Poland": "POL", "Portugal": "POR", "Romania": "ROU", "Scotland": "SCO", "Serbia": "SRB",
+    "Slovakia": "SVK", "Slovenia": "SVN", "Spain": "ESP", "Switzerland": "SUI",
+    "Turkey": "TUR", "Ukraine": "UKR",
+}  # fmt: skip
+
 
 def use_theme() -> None:
     """Register the bundled fonts and set the house style for all later figures."""
