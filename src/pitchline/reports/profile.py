@@ -202,11 +202,7 @@ def profile(t: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
     out["goal_kicks_short"] = ratio(kicks.apply(lambda d: (d < LONG_BALL).sum()), kicks.size())
     progressive = passes[passes["is_progressive"] & passes["is_complete"]]
     out["progressive_passes_per_poss"] = ratio(progressive.groupby("team_id").size(), possessions)
-    carries = acts[acts["type_name"] == "dribble"]
-    carries = carries[
-        to_goal(carries["end_x"], carries["end_y"])
-        <= 0.75 * to_goal(carries["start_x"], carries["start_y"])
-    ]
+    carries = progressive_carries(acts)
     out["progressive_carries_per_poss"] = ratio(carries.groupby("team_id").size(), possessions)
     ends = pd.concat([progressive[["team_id", "end_y"]], carries[["team_id", "end_y"]]])
     central = ends["end_y"].between(*CENTRE_CHANNEL)
@@ -336,6 +332,13 @@ def against(table: pd.DataFrame, tm: pd.DataFrame) -> pd.DataFrame:
     return table.merge(sides, on=["game_id", "team_id"])
 
 
+def progressive_carries(acts: pd.DataFrame) -> pd.DataFrame:
+    """Carries (SPADL dribbles) ending at least 25% closer to the goal centre, as progressive
+    passes in passes.sql."""
+    c = acts[acts["type_name"] == "dribble"]
+    return c[to_goal(c["end_x"], c["end_y"]) <= 0.75 * to_goal(c["start_x"], c["start_y"])]
+
+
 def carries_into(acts: pd.DataFrame, zone) -> pd.Series:
     """Carries (SPADL dribbles) that start outside the zone and end in it, per team."""
     c = acts[acts["type_name"] == "dribble"]
@@ -352,8 +355,8 @@ def ball_losses(acts: pd.DataFrame, extra: pd.DataFrame) -> pd.DataFrame:
     ]
     tackled = extra[extra["event_type"] == "dispossessed"]
     return pd.concat([
-        failed[["team_id", "start_x"]].rename(columns={"start_x": "x"}),
-        tackled[["team_id", "x"]],
+        failed[["team_id", "start_x", "start_y"]].rename(columns={"start_x": "x", "start_y": "y"}),
+        tackled[["team_id", "x", "y"]],
     ])  # fmt: skip
 
 

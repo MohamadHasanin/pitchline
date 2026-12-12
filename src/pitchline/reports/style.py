@@ -113,6 +113,20 @@ def pitch(half: bool = False, **kwargs) -> Pitch:
     return VerticalPitch(half=True, **style) if half else Pitch(**style)
 
 
+def draw_pitch(ax: Axes, half: bool = False, **kwargs) -> Pitch:
+    """Draw the pitch on `ax` the way a coach reads it: the team attacks to the right (or up,
+    on the half pitch) with its left wing on its left. Data has y = 0 on the team's left
+    (StatsBomb's convention), but mplsoccer puts y = 0 at the bottom (on the right, on the
+    half pitch), so that axis is flipped."""
+    surface = pitch(half=half, **kwargs)
+    surface.draw(ax=ax)
+    if half:
+        ax.invert_xaxis()
+    else:
+        ax.invert_yaxis()
+    return surface
+
+
 def ordinal(n: int) -> str:
     """1st, 2nd, 3rd, 4th, ..., 11th, 12th, 13th, 21st."""
     suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")

@@ -19,12 +19,12 @@ def test_carries_into_a_zone_must_start_outside_it():
 
 def test_ball_losses_are_failed_actions_and_being_tackled():
     acts = pd.DataFrame(
-        {"team_id": "a", "start_x": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+        {"team_id": "a", "start_x": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0], "start_y": 34.0,
          "type_name": ["pass", "pass", "take_on", "bad_touch", "bad_touch", "goalkick"],
          "result_name": ["fail", "success", "fail", "fail", "owngoal", "fail"]}
     )  # fmt: skip
     extra = pd.DataFrame({"team_id": "a", "event_type": ["dispossessed", "pressure"],
-                          "x": [70.0, 80.0]})  # fmt: skip
+                          "x": [70.0, 80.0], "y": 34.0})  # fmt: skip
     losses = profile.ball_losses(acts, extra)
     assert sorted(losses["x"]) == [10.0, 30.0, 40.0, 70.0]  # no own goal, no set piece
 
