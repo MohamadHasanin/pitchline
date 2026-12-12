@@ -17,8 +17,14 @@ charset-normalizer==3.5.2
     # via requests
 cloudpickle==3.1.2
     # via joblib
+contourpy==1.4.0
+    # via matplotlib
+cycler==0.12.1
+    # via matplotlib
 duckdb==2.0.1
     # via pitchline
+fonttools==4.69.1
+    # via matplotlib
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -31,10 +37,19 @@ idna==3.20
     #   yarl
 joblib==1.6.0
     # via scikit-learn
+kiwisolver==1.5.1
+    # via matplotlib
 kloppy==3.19.1
     # via pitchline
 lxml==6.1.3
     # via kloppy
+matplotlib==3.11.2
+    # via
+    #   mplsoccer
+    #   pitchline
+    #   seaborn
+mplsoccer==1.8.1
+    # via pitchline
 multidict==7.2.1
     # via
     #   aiohttp
@@ -45,18 +60,30 @@ narwhals==2.28.0
     # via scikit-learn
 numpy==2.5.4
     # via
+    #   contourpy
+    #   matplotlib
+    #   mplsoccer
     #   pandas
     #   pandera
     #   scikit-learn
     #   scipy
+    #   seaborn
 packaging==26.3
-    # via pandera
+    # via
+    #   matplotlib
+    #   pandera
 pandas==3.1.1
     # via
+    #   mplsoccer
     #   pandera
     #   pitchline
+    #   seaborn
 pandera==0.35.0
     # via pitchline
+pillow==13.0.0
+    # via
+    #   matplotlib
+    #   mplsoccer
 propcache==0.5.4
     # via
     #   aiohttp
@@ -67,18 +94,27 @@ pydantic==2.14.3
     # via pandera
 pydantic-core==2.50.4
     # via pydantic
+pyparsing==3.3.3
+    # via matplotlib
 python-dateutil==4.0.0
     # via
     #   kloppy
+    #   matplotlib
     #   pandas
 pytz==2026.6
     # via kloppy
 requests==2.34.2
-    # via pitchline
+    # via
+    #   mplsoccer
+    #   pitchline
 scikit-learn==1.9.1
     # via pitchline
 scipy==1.18.1
-    # via scikit-learn
+    # via
+    #   mplsoccer
+    #   scikit-learn
+seaborn==0.13.2
+    # via mplsoccer
 sortedcontainers==2.4.0
     # via kloppy
 threadpoolctl==3.8.0
