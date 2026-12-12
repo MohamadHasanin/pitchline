@@ -96,7 +96,8 @@ class LineupSchema(pa.DataFrameModel):
 
 
 class MatchSchema(pa.DataFrameModel):
-    """One row per match, from any provider: when, which stage, and who was at home."""
+    """One row per match, from any provider: when, which stage, who was at home, and how each
+    side lined up."""
 
     source: Series[str]
     match_id: Series[str]
@@ -104,6 +105,8 @@ class MatchSchema(pa.DataFrameModel):
     stage: Series[str]  # e.g. "Group Stage", "Round of 16", "Final"
     home_team_id: Series[str]
     away_team_id: Series[str]
+    home_formation: Series[str]  # at kick-off, e.g. "4-2-3-1"; changes are formation_change events
+    away_formation: Series[str]
 
     class Config:
         strict = True
