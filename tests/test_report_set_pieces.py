@@ -29,7 +29,8 @@ pytestmark = pytest.mark.skipif(not (GOLD_DIR / "team_match.parquet").exists(),
                                 reason="no gold tables")  # fmt: skip
 
 
-@pytest.fixture(scope="module", params=["Spain", "England"])
+# the Czech Republic took no direct free-kick shot: an empty map must still draw
+@pytest.fixture(scope="module", params=["Spain", "England", "Czech Republic"])
 def ctx(request):
     return context.build(request.param)
 

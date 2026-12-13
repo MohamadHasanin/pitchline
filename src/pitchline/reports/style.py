@@ -210,10 +210,12 @@ def team_strip(
     label: str,
     fmt: str = "{:.1f}",
     higher_is_better: bool | None = None,
+    show_place: bool = True,
 ) -> None:
     """All teams as dots on one axis, the subject team highlighted and labelled with its value
-    and place, and the median marked: how unusual the team is on this measure. Teams without
-    a value (e.g. never behind in a match) are left out."""
+    and place (unless `show_place` is off, e.g. when a sentence beside it already says it),
+    and the median marked: how unusual the team is on this measure. Teams without a value
+    (e.g. never behind in a match) are left out."""
     values = values.dropna()
     x = values.to_numpy(dtype=float)
     width_pt = ax.get_window_extent().width * 72 / ax.figure.dpi
@@ -229,7 +231,9 @@ def team_strip(
     value = values[team]
     place = rank(values, team, higher_is_better)
     ax.annotate(
-        f"{fmt.format(value)} · {ordinal(place)} of {len(values)}",
+        f"{fmt.format(value)} · {ordinal(place)} of {len(values)}"
+        if show_place
+        else fmt.format(value),
         (value, offsets[is_team][0]),
         xytext=(0, -14),
         textcoords="offset points",

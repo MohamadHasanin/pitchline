@@ -46,6 +46,7 @@ pytestmark = pytest.mark.skipif(not SILVER_DIR.exists(), reason="no silver data"
 def test_find_team_ignores_case_and_lists_the_names_when_unknown():
     team_id, name = data.find_team("  sPAIN ")
     assert name == "Spain" and team_id in data.teams().index
+    assert data.find_team("czech_republic")[1] == "Czech Republic"  # as typed on the command line
     with pytest.raises(ValueError, match="England, France"):
         data.find_team("Narnia")
 

@@ -80,10 +80,11 @@ def draw_free_kicks(ax, ctx: Context) -> None:
                   edgecolor=style.PAPER, lw=0.4, zorder=3, clip_on=True)  # fmt: skip
     shots = ctx.of("shots")
     direct = shots[shots["shot_type"] == "free_kick"]
-    pitch.scatter(direct["x"], direct["y"], ax=ax, s=40 + 900 * direct["xg"], zorder=4,
-                  color=colour, alpha=np.where(direct["is_goal"], 1, 0.45),
-                  edgecolor=np.where(direct["is_goal"], style.INK, style.PAPER), lw=0.8,
-                  clip_on=True)  # fmt: skip
+    if len(direct):  # per-point alpha needs at least one point
+        pitch.scatter(direct["x"], direct["y"], ax=ax, s=40 + 900 * direct["xg"], zorder=4,
+                      color=colour, alpha=np.where(direct["is_goal"], 1, 0.45),
+                      edgecolor=np.where(direct["is_goal"], style.INK, style.PAPER), lw=0.8,
+                      clip_on=True)  # fmt: skip
     ax.set_title(f"Free kicks: {len(crossed)} crossed, {len(direct)} shot direct", pad=4,
                  fontsize=10)  # fmt: skip
 

@@ -24,10 +24,11 @@ def teams() -> pd.Series:
 
 
 def find_team(name: str) -> tuple[str, str]:
-    """(team id, name as in the data) for a name given in any case, e.g. "spain"; an unknown
-    name lists the valid ones."""
+    """(team id, name as in the data) for a name given in any case, with underscores for
+    spaces if need be (e.g. "czech_republic", for the command line); an unknown name lists
+    the valid ones."""
     names = teams()
-    found = names[names.str.casefold() == name.strip().casefold()]
+    found = names[names.str.casefold() == name.replace("_", " ").strip().casefold()]
     if found.empty:
         raise ValueError(f"no team called {name!r}; choose one of: {', '.join(names)}")
     return found.index[0], found.iloc[0]
