@@ -27,6 +27,7 @@ from pitchline.reports import (
 )
 
 REPORTS_DIR = Path("reports")
+THUMBNAIL_DPI = 60  # first pages as small PNGs for the README, rebuilt with the reports
 DEFAULT_TEAMS = ("England", "Spain")
 
 
@@ -54,10 +55,15 @@ def opposition_pages(ctx: context.Context) -> list:
 
 
 def write(pages: list, path: Path, title: str) -> Path:
-    """A multi-page PDF, one figure per page, with the data credit in its metadata."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """A multi-page PDF, one figure per page, with the data credit in its metadata, and its
+    first page as a PNG in thumbnails/ next to it."""
+    thumbnail = path.parent / "thumbnails" / f"{path.stem}.png"
+    thumbnail.parent.mkdir(parents=True, exist_ok=True)
+    pages[0].savefig(thumbnail, dpi=THUMBNAIL_DPI)
+    # no creation date: the same data gives the same file, so rebuilds don't churn in git
     metadata = {"Title": title, "Author": "pitchline",
-                "Subject": "Data: StatsBomb open data, UEFA Euro 2024"}  # fmt: skip
+                "Subject": "Data: StatsBomb open data, UEFA Euro 2024",
+                "CreationDate": None}  # fmt: skip
     with PdfPages(path, metadata=metadata) as pdf:
         for fig in pages:
             pdf.savefig(fig)

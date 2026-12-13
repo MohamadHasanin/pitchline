@@ -53,3 +53,26 @@ def test_reports_are_written_as_pdfs(tmp_path, england):
     assert [p.name for p in paths] == ["england_analysis.pdf", "england_opposition.pdf"]
     for path in paths:
         assert path.read_bytes()[:5] == b"%PDF-"
+        thumbnail = tmp_path / "thumbnails" / f"{path.stem}.png"
+        assert thumbnail.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"  # the first page
+
+
+@pytest.mark.parametrize("team", ["England", "Spain"])
+def test_page_one_numbers_equal_team_match(team, england):
+    """The cover's headline numbers, as printed, are the team's team_match figures: its
+    averages per match, and its goals for and against summed over the tournament."""
+    ctx = england if team == "England" else context.build(team, england.tables)
+    fig = front.cover_page(ctx)
+    texts = [t.get_text() for t in fig.findobj(lambda a: hasattr(a, "get_text"))]
+    rows = ctx.tables["team_match"].query("team_id == @ctx.team_id")
+    expected = [
+        f"{rows['possession_share'].mean():.0%}",
+        f"{rows['npxg'].mean():.2f}",
+        f"{rows['xg_against'].mean():.2f}",
+        f"{rows['ppda'].mean():.1f}",
+    ]
+    for value in expected:
+        assert value in texts, value
+    goals = f"goals {rows['goals_for'].sum()}–{rows['goals_against'].sum()}"
+    assert any(goals in t for t in texts)
+    plt.close(fig)
