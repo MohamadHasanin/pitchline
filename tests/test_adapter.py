@@ -79,6 +79,15 @@ def test_matches_pass_schema_and_follow_the_match_list(matches):
         row = table.loc[str(m["match_id"])]
         assert row["home_team_id"] == str(m["home_team"]["home_team_id"])
         assert row["away_team_id"] == str(m["away_team"]["away_team_id"])
+    formations = pd.concat([table["home_formation"], table["away_formation"]])
+    assert formations.str.fullmatch(r"\d(-\d)+").all()  # e.g. 4-2-3-1
+
+
+def test_formation_changes_record_the_new_formation(match):
+    events = pd.read_parquet(SILVER_DIR / f"{match['match_id']}.parquet")
+    changes = events.loc[events["event_type"] == "formation_change", "extra"]
+    formations = changes.map(lambda s: json.loads(s).get("formation"))
+    assert formations.str.fullmatch(r"\d(-\d)+").all()
 
 
 def test_assist_flags_and_key_pass_links(match):

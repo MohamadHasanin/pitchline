@@ -152,6 +152,8 @@ def extra(event: Event, event_id: str) -> str:
         fields["pass_height"] = "high"  # decides crossed vs short corners and free kicks
     if keeper := qualifier(event, GoalkeeperQualifier):
         fields["keeper"] = keeper  # save, claim, punch, pick_up, ...
+    if formation := getattr(event, "formation_type", None):  # only on formation changes
+        fields["formation"] = formation.value  # the new one, e.g. "4-1-2-1-2"
     # A duel can carry several kinds (e.g. a 50/50 is ground + loose ball); keep the first in
     # this order, since SPADL only counts ground duels that aren't 50/50s (as tackles).
     kinds = {q.value for q in event.qualifiers or [] if isinstance(q, DuelQualifier)}
@@ -269,21 +271,31 @@ def to_lineups(dataset: EventDataset, match_id: int) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def to_matches(matches: list[dict]) -> pd.DataFrame:
-    """One row per match of the raw match list."""
-    return pd.DataFrame(
-        [
+def starting_formations(dataset: EventDataset) -> dict[str, str]:
+    """Each team's formation at kick-off, e.g. "4-2-3-1", by team id."""
+    return {t.team_id: t.starting_formation.value for t in dataset.metadata.teams}
+
+
+def to_matches(matches: list[dict], formations: dict[str, dict[str, str]]) -> pd.DataFrame:
+    """One row per match of the raw match list, with each side's starting formation
+    (`formations`: match id -> team id -> formation)."""
+    rows = []
+    for m in matches:
+        home, away = str(m["home_team"]["home_team_id"]), str(m["away_team"]["away_team_id"])
+        started = formations[str(m["match_id"])]
+        rows.append(
             {
                 "source": SOURCE,
                 "match_id": str(m["match_id"]),
                 "match_date": m["match_date"],
                 "stage": m["competition_stage"]["name"],
-                "home_team_id": str(m["home_team"]["home_team_id"]),
-                "away_team_id": str(m["away_team"]["away_team_id"]),
+                "home_team_id": home,
+                "away_team_id": away,
+                "home_formation": started[home],
+                "away_formation": started[away],
             }
-            for m in matches
-        ]
-    )
+        )
+    return pd.DataFrame(rows)
 
 
 def xy_fidelity(raw_events: list[dict]) -> int:
@@ -336,26 +348,29 @@ def save(table: pd.DataFrame, path: Path) -> Path:
     return path
 
 
-def write_match(match_id: int) -> list[Path]:
-    """Convert one match, validate its events, lineups and freeze frames, and write them."""
+def write_match(match_id: int) -> tuple[list[Path], dict[str, str]]:
+    """Convert one match, validate its events, lineups and freeze frames, and write them;
+    returns the paths and the teams' starting formations, which go in the matches table."""
     dataset = load_match(match_id)
     events = EventSchema.validate(to_canonical(dataset, match_id))
     lineups = LineupSchema.validate(to_lineups(dataset, match_id))
     frames = FreezeFrameSchema.validate(to_freeze_frames(match_id))
-    return [
+    paths = [
         save(events, SILVER_DIR / f"{match_id}.parquet"),
         save(lineups, LINEUPS_DIR / f"{match_id}.parquet"),
         save(frames, FRAMES_DIR / f"{match_id}.parquet"),
     ]
+    return paths, starting_formations(dataset)
 
 
 def adapt() -> None:
     """Rebuild silver events and lineups for every match in the raw match list, and the matches."""
     matches = json.loads((RAW_DIR / MATCHES).read_bytes())
+    formations = {}
     for i, m in enumerate(matches, start=1):
-        paths = write_match(m["match_id"])
+        paths, formations[str(m["match_id"])] = write_match(m["match_id"])
         print(f"[{i}/{len(matches)}]", *paths)
-    print(save(MatchSchema.validate(to_matches(matches)), MATCHES_FILE))
+    print(save(MatchSchema.validate(to_matches(matches, formations)), MATCHES_FILE))
 
 
 if __name__ == "__main__":

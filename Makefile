@@ -1,4 +1,4 @@
-.PHONY: install lint test ingest silver actions gold pipeline clean
+.PHONY: install lint test ingest silver actions gold pipeline reports clean
 
 install:
 	uv sync
@@ -23,6 +23,10 @@ gold:
 	uv run python -m pitchline.gold.run
 
 pipeline: ingest silver actions gold
+
+TEAMS ?= England Spain
+reports:  # e.g. make reports TEAMS="Croatia Czech_Republic"
+	uv run python -m pitchline.reports.opposition $(foreach t,$(TEAMS),--team "$(t)")
 
 clean:
 	rm -rf data/silver data/gold
