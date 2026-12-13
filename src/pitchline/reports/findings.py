@@ -2,7 +2,11 @@
 from the other 23 teams, each as a sentence with its number and rank and a coaching
 implication for the staff preparing to face it, plus "how to beat them".
 
-A measure is a finding only when the team is in the top or bottom quarter of the teams.
+Every measure gets a verdict for every team: high (top quarter of the teams), low (bottom
+quarter) or around the median, each with a sentence and an implication: the full profile.
+The headline findings are the measures that set the team apart most.
+
+A measure is a headline finding only when the team is in the top or bottom quarter.
 The most unusual come first (furthest from the median by rank, then by distance in spread),
 at most two per phase of play, so one phase can't take every slot, and one per group of
 measures that say the same thing (e.g. high turnovers and regain height).
@@ -19,6 +23,7 @@ PER_PHASE = 2
 QUARTER = 0.25  # a finding is in the top or bottom quarter of the teams
 THIRD = 1 / 3  # the bar is lowered to a third when fewer than FEWEST pass it
 HOW_TO_BEAT = 3
+MEDIAN_ADVICE = "Nothing unusual: no specific plan needed."
 # measures that tell the same story: only one of each group becomes a finding
 RELATED = (
     {"ppda", "high_turnovers", "regain_height"},  # pressing high
@@ -402,6 +407,7 @@ def page_of(key: str) -> str:
 
 @dataclass(frozen=True)
 class Finding:
+    team: str
     key: str
     phase: str
     value: float
@@ -411,10 +417,39 @@ class Finding:
     headline: str
     implication: str
     weakness: bool  # the team is on the bad side of a quality measure
+    verdict: str  # "high" or "low" (top or bottom quarter), or "median" in between
+    label: str  # the measure, e.g. "Pressing distance to the carrier, m"
+    shown: str  # the value as displayed, e.g. "2.62"
 
     @property
     def extremeness(self) -> float:
         return abs(self.percentile - 0.5)
+
+    @property
+    def text(self) -> str:
+        """The sentence for the full profile: the headline, or a plain one near the median."""
+        if self.verdict != "median":
+            return self.headline
+        label = lower(self.label)
+        return f"{self.team} are close to the median on {label}: {self.shown}, {self.rank}."
+
+    @property
+    def advice(self) -> str:
+        """The implication for the full profile; none near the median."""
+        return self.implication if self.verdict != "median" else MEDIAN_ADVICE
+
+
+def lower(label: str) -> str:
+    """A label inside a sentence: lower-case first letter, unless it starts an acronym
+    (PPDA, xG stays as is)."""
+    return label if label[:2].isupper() or label[0].islower() else label[0].lower() + label[1:]
+
+
+def verdict(percentile: float) -> str:
+    """high or low in the top or bottom quarter of the teams, else median."""
+    if percentile >= 1 - QUARTER:
+        return "high"
+    return "low" if percentile <= QUARTER else "median"
 
 
 def rank_text(values: pd.Series, team: str, side: str) -> str:
@@ -444,6 +479,7 @@ def candidates(table: pd.DataFrame, team: str) -> list[Finding]:
         weakness = m.better is not None and (side == "high") != m.better
         out.append(
             Finding(
+                team=team,
                 key=m.key,
                 phase=m.phase,
                 value=float(value),
@@ -453,6 +489,9 @@ def candidates(table: pd.DataFrame, team: str) -> list[Finding]:
                 headline=(high if side == "high" else low).format(**fill),
                 implication=high_do if side == "high" else low_do,
                 weakness=weakness,
+                verdict=verdict(p),
+                label=m.label,
+                shown=fill["value"],
             )
         )
     order = {f.key: (-f.extremeness, -spread.loc[team, f.key]) for f in out}
@@ -495,6 +534,13 @@ def how_to_beat(pool: list[Finding]) -> list[str]:
         if f not in picked:
             picked.append(f)
     return [f.implication for f in picked[:HOW_TO_BEAT]]
+
+
+def full_profile(table: pd.DataFrame, team: str) -> list[Finding]:
+    """Every measure the team has a value for, in catalogue order (phase by phase), each with
+    its verdict, sentence and implication."""
+    by_key = {f.key: f for f in candidates(table, team)}
+    return [by_key[m.key] for m in profile.MEASURES if m.key in by_key]
 
 
 def findings(table: pd.DataFrame, team: str) -> tuple[list[Finding], list[str]]:

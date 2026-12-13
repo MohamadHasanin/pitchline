@@ -86,6 +86,42 @@ def test_how_to_beat_starts_with_how_they_defend():
     assert not any(re.search(r"\{\w+\}", b) for b in beat)
 
 
+@pytest.mark.parametrize("percentile, verdict", [(0.77, "high"), (0.75, "high"),
+                                                 (0.74, "median"), (0.5, "median"),
+                                                 (0.26, "median"), (0.25, "low"),
+                                                 (0.02, "low")])  # fmt: skip
+def test_verdict_bands(percentile, verdict):
+    assert findings.verdict(percentile) == verdict
+
+
+def test_labels_read_inside_a_sentence():
+    assert findings.lower("Possession share") == "possession share"
+    assert findings.lower("PPDA (opponent passes)") == "PPDA (opponent passes)"
+    assert findings.lower("xG conceded per match") == "xG conceded per match"
+
+
+def test_full_profile_covers_every_measure_in_catalogue_order():
+    rows = findings.full_profile(ladder(), "t05")
+    assert [f.key for f in rows] == [m.key for m in profile.MEASURES]
+    missing = ladder(npxg=[np.nan] + list(range(23)))  # no value: no row
+    assert "npxg" not in {f.key for f in findings.full_profile(missing, "t00")}
+
+
+def test_near_the_median_the_profile_says_so_and_asks_for_no_plan():
+    rows = findings.full_profile(ladder(), "t12")
+    assert {f.verdict for f in rows} == {"median"}
+    npxg = next(f for f in rows if f.key == "npxg")
+    assert npxg.text == "t12 are close to the median on non-penalty xG per match: 12.00, " \
+                        "12th highest of 24."  # fmt: skip
+    assert npxg.advice == findings.MEDIAN_ADVICE
+
+
+def test_at_the_extremes_the_profile_uses_the_headline_and_implication():
+    rows = findings.full_profile(ladder(), "t23")
+    assert {f.verdict for f in rows} == {"high"}
+    assert all(f.text == f.headline and f.advice == f.implication for f in rows)
+
+
 @pytest.mark.skipif(not (GOLD_DIR / "team_match.parquet").exists(), reason="no gold tables")
 def test_every_real_team_gets_findings_and_ways_to_beat_it():
     table = profile.profile()
@@ -94,3 +130,4 @@ def test_every_real_team_gets_findings_and_ways_to_beat_it():
         assert findings.FEWEST <= len(chosen) <= findings.MOST, team
         assert len(beat) == findings.HOW_TO_BEAT, team
         assert all(team in f.headline and "{" not in f.headline for f in chosen)
+        assert len(findings.full_profile(table, team)) == table.loc[team].notna().sum()
