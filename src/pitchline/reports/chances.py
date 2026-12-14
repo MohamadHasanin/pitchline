@@ -9,7 +9,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 
 from pitchline.reports import profile, style
-from pitchline.reports.charts import kpis, short_name
+from pitchline.reports.charts import kpis, short_name, shot_map
 from pitchline.reports.context import Context
 
 SET_PIECE_PATTERNS = ("from_corner", "from_free_kick", "from_throw_in")
@@ -45,19 +45,6 @@ def sources(shots: pd.DataFrame, ctx: Context) -> pd.Series:
     return pd.Series(label, index=shots.index)
 
 
-def draw_shots(ax, shots: pd.DataFrame, colour: str, title: str) -> None:
-    """A half-pitch shot map: circles sized by xG, goals solid with a dark ring, the rest
-    faint."""
-    pitch = style.draw_pitch(ax, half=True, pad_bottom=-12)  # the attacking 40 m or so
-    size = 30 + 900 * shots["xg"]
-    misses = ~shots["is_goal"]
-    pitch.scatter(shots.loc[misses, "x"], shots.loc[misses, "y"], s=size[misses], ax=ax,
-                  color=colour, alpha=0.3, edgecolor=style.PAPER, lw=0.6, zorder=3)  # fmt: skip
-    pitch.scatter(shots.loc[~misses, "x"], shots.loc[~misses, "y"], s=size[~misses], ax=ax,
-                  color=colour, edgecolor=style.INK, lw=1, zorder=4)  # fmt: skip
-    ax.set_title(title, pad=4, fontsize=10)
-
-
 def shot_line(shots: pd.DataFrame) -> str:
     return f"{len(shots)} shots · {shots['xg'].sum():.1f} xG · {shots['is_goal'].sum()} goals"
 
@@ -79,7 +66,7 @@ def draw_split(ax, ctx: Context) -> None:
     }).reindex(list(SOURCES)).fillna(0).T  # fmt: skip
     # the team's colour for set pieces, greys for the rest, penalties as an outline: no two
     # look alike whatever the team's colour
-    tones = {"penalty": (style.PAPER, style.INK), "set piece": (style.accent(ctx.team), None),
+    tones = {"penalty": (style.PAPER, style.INK), "set piece": (ctx.colour, None),
              "fast break": (style.MUTED, None), "open play": (style.NEUTRAL, None)}  # fmt: skip
     left = np.zeros(2)
     for source in SOURCES:
@@ -110,7 +97,7 @@ def draw_threats(ax, ctx: Context) -> None:
     pm = ctx.of("player_match").groupby("player_name")[["npxg", "xa"]].sum()
     top = pm.assign(both=pm.sum(axis=1)).nlargest(6, "both")[::-1]
     names = [short_name(n) for n in top.index]
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     ax.barh(names, top["npxg"], color=colour, height=0.6)
     ax.barh(names, top["xa"], left=top["npxg"], color=style.NEUTRAL, height=0.6)
     for i, v in enumerate(top["both"]):
@@ -134,7 +121,7 @@ def draw_conceded(ax, ctx: Context) -> None:
     }).reindex(list(SOURCES)).fillna(0)  # fmt: skip
     y = np.arange(len(SOURCES))
     ax.barh(y - 0.18, shares["shots"], height=0.34, color=style.NEUTRAL)
-    ax.barh(y + 0.18, shares["xG"], height=0.34, color=style.accent(ctx.team))
+    ax.barh(y + 0.18, shares["xG"], height=0.34, color=ctx.colour)
     for i, (s, x) in enumerate(zip(shares["shots"], shares["xG"], strict=True)):
         ax.text(s, i - 0.18, f" {s:.0%}", va="center", fontsize=6.5, color=style.MUTED)
         ax.text(x, i + 0.18, f" {x:.0%}", va="center", fontsize=6.5, color=style.INK)
@@ -160,14 +147,14 @@ def page(ctx: Context) -> Figure:
     kpis(fig, grid, ctx, ["npxg", "xg_per_shot", "xg_against", "finishing"])
     mine, theirs = ctx.of("shots"), shots_against(ctx)
     ax = fig.add_subplot(grid[3:9, 0:4])
-    draw_shots(ax, mine, style.accent(ctx.team), f"Shots taken\n{shot_line(mine)}")
+    shot_map(ax, mine, ctx.colour, f"Shots taken\n{shot_line(mine)}")
     ax.text(0.5, -0.02, context_line(ctx, "clear_look_share"), transform=ax.transAxes,
             ha="center", va="top", fontsize=7, color=style.MUTED)  # fmt: skip
     ax.text(0.0, -0.12, "Circles sized by xG; goals solid. 360: bodies between the ball and "
             "the posts, keeper included.", transform=ax.transAxes, fontsize=7,
             color=style.MUTED, va="top")  # fmt: skip
     ax = fig.add_subplot(grid[3:9, 4:8])
-    draw_shots(ax, theirs, style.MUTED, f"Shots conceded\n{shot_line(theirs)}")
+    shot_map(ax, theirs, style.MUTED, f"Shots conceded\n{shot_line(theirs)}")
     ax.text(0.5, -0.02, context_line(ctx, "bodies_in_cone_conceded"), transform=ax.transAxes,
             ha="center", va="top", fontsize=7, color=style.MUTED)  # fmt: skip
     draw_split(fig.add_subplot(grid[10:12, 0:7]), ctx)

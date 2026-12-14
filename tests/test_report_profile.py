@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from pitchline.gold.run import GOLD_DIR
-from pitchline.reports import data, profile
+from pitchline.reports import data, engine, profile
 
 
 def test_carries_into_a_zone_must_start_outside_it():
@@ -32,11 +32,11 @@ def test_ball_losses_are_failed_actions_and_being_tackled():
 def test_places_follow_the_direction_and_percentiles_stay_inside():
     table = pd.DataFrame({m.key: [1.0, 2.0, 3.0] for m in profile.MEASURES},
                          index=["x", "y", "z"])  # fmt: skip
-    places = profile.places(table)
+    places = engine.places(table, profile.MEASURES)
     assert places.loc["x", "ppda"] == 1  # lower is better
     assert places.loc["z", "npxg"] == 1  # higher is better
     assert places.loc["z", "possession_share"] == 1  # style: ranked from the highest
-    pct = profile.percentiles(table)
+    pct = engine.percentiles(table)
     assert pct["npxg"].tolist() == pytest.approx([1 / 6, 1 / 2, 5 / 6])
 
 
@@ -54,7 +54,7 @@ def test_every_team_and_every_measure(table):
     assert len(keys) == len(set(keys)) == 53
     assert list(table.columns) == keys
     assert set(table.index) == set(data.teams())
-    assert set(m.phase for m in profile.MEASURES) == set(profile.PHASES)
+    assert set(m.group for m in profile.MEASURES) == set(profile.PHASES)
     # only these can be undefined: a team that met one kind of line, or was rarely behind
     assert set(table.columns[table.isna().any()]) <= {"high_press_completion_gap",
                                                       "chasing_npxg_gain"}  # fmt: skip

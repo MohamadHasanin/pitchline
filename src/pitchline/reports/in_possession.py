@@ -11,7 +11,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 
 from pitchline.reports import profile, style
-from pitchline.reports.charts import kpis, shade, short_name
+from pitchline.reports.charts import kpis, progression_map, short_name, zone_map
 from pitchline.reports.context import Context
 
 OPEN_PLAY = profile.OPEN_PLAY_PASSES
@@ -57,7 +57,7 @@ def network(ctx: Context) -> tuple[pd.DataFrame, pd.DataFrame]:
 def draw_network(ax, ctx: Context) -> None:
     nodes, edges = network(ctx)
     pitch = style.draw_pitch(ax)
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     floor = max(10, len(ctx.matches) * 1.5)  # about one and a half a match, or more
     strong = edges[edges["passes"] >= floor]
     top = strong["passes"].max()
@@ -112,7 +112,7 @@ def build_up_by_opponent(ctx: Context) -> pd.DataFrame:
 def draw_build_up(ax, ctx: Context) -> None:
     table = build_up_by_opponent(ctx)
     median = ctx.tables["team_match"]["defensive_line_height"].median()
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     high = table["line"] > median
     ax.scatter(table["line"], table["completion"], s=70, zorder=3,
                color=np.where(high, colour, style.NEUTRAL), edgecolor=style.PAPER,
@@ -141,7 +141,7 @@ def draw_goal_kicks(ax, ctx: Context) -> None:
     kicks = kicks[kicks["pass_type"] == "goalkick"]
     pitch = style.draw_pitch(ax)
     short = kicks["length"] < profile.LONG_BALL
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     pitch.scatter(kicks.loc[~short, "end_x"], kicks.loc[~short, "end_y"], ax=ax, s=28,
                   color=style.NEUTRAL, edgecolor=style.PAPER, lw=0.6, zorder=3)  # fmt: skip
     pitch.scatter(kicks.loc[short, "end_x"], kicks.loc[short, "end_y"], ax=ax, s=34,
@@ -175,17 +175,7 @@ def draw_progression(ax, ctx: Context) -> None:
             ["start_x", "start_y", "end_x", "end_y"]],
         profile.progressive_carries(ctx.of("actions"))[["start_x", "start_y", "end_x", "end_y"]],
     ])  # fmt: skip
-    pitch = style.draw_pitch(ax)
-    bins = (6, 4)
-    stats = pitch.bin_statistic(moves["start_x"], moves["start_y"], statistic="count", bins=bins)
-    pitch.heatmap(stats, ax=ax, cmap=shade(ctx.team), edgecolor=style.PAPER, lw=1, zorder=0,
-                  alpha=0.9)  # fmt: skip
-    pitch.flow(moves["start_x"], moves["start_y"], moves["end_x"], moves["end_y"], bins=bins,
-               ax=ax, color=style.INK, arrow_type="same", arrow_length=6, width=2.2,
-               headwidth=3, alpha=0.75, zorder=3)  # fmt: skip
-    channel = pd.cut(moves["end_y"], [0, *profile.CENTRE_CHANNEL, 68.01],
-                     labels=["left", "centre", "right"], include_lowest=True)  # fmt: skip
-    share = channel.value_counts(normalize=True)
+    share = progression_map(ax, moves, ctx.colour)
     ax.set_title(
         f"Progression: {share['left']:.0%} left · {share['centre']:.0%} centre · "
         f"{share['right']:.0%} right",
@@ -198,13 +188,7 @@ def draw_progression(ax, ctx: Context) -> None:
 
 def draw_losses(ax, ctx: Context) -> None:
     losses = profile.ball_losses(ctx.of("actions"), ctx.of("extra"))
-    pitch = style.draw_pitch(ax)
-    stats = pitch.bin_statistic_positional(losses["x"], losses["y"], statistic="count",
-                                           positional="full", normalize=True)  # fmt: skip
-    pitch.heatmap_positional(stats, ax=ax, cmap=shade(ctx.team), edgecolors=style.PAPER, lw=1,
-                             zorder=0, alpha=0.9)  # fmt: skip
-    pitch.label_heatmap(stats, ax=ax, str_format="{:.0%}", exclude_zeros=True, fontsize=7,
-                        color=style.INK, ha="center", va="center", zorder=3)  # fmt: skip
+    zone_map(ax, losses["x"], losses["y"], ctx.colour)
     own = ctx.profile.loc[ctx.team, "losses_own_third"]
     ax.set_title(f"Where they lose the ball: {own:.0%} in their own third", pad=6)
 
@@ -212,7 +196,7 @@ def draw_losses(ax, ctx: Context) -> None:
 def draw_players(ax, ctx: Context, column: str, title: str) -> None:
     """The team's top 6 players on a 360 count, as horizontal bars."""
     pm = ctx.of("player_match").groupby("player_name")[column].sum().nlargest(6)[::-1]
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     ax.barh([short_name(n) for n in pm.index], pm.to_numpy(), color=colour, height=0.6)
     for i, v in enumerate(pm.to_numpy()):
         ax.text(v, i, f" {v:.0f}", va="center", fontsize=7.5, color=style.INK)

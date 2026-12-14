@@ -54,7 +54,7 @@ def draw_corners(ax, ctx: Context, c: pd.DataFrame) -> None:
     a shot followed."""
     pitch = style.draw_pitch(ax, **AROUND_BOX)
     crossed = c[c["routine"] != "short"]
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     for led, alpha, lw in ((False, 0.25, 0.8), (True, 0.9, 1.4)):
         rows = crossed[crossed["shot_followed"] == led]
         pitch.lines(rows["start_x"], rows["start_y"], rows["end_x"], rows["end_y"], ax=ax,
@@ -75,7 +75,7 @@ def draw_free_kicks(ax, ctx: Context) -> None:
     pitch = style.draw_pitch(ax, **AROUND_BOX)
     passes = ctx.of("passes")
     crossed = passes[passes["pass_type"] == "freekick_crossed"]
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     pitch.scatter(crossed["end_x"], crossed["end_y"], ax=ax, s=16, color=style.NEUTRAL,
                   edgecolor=style.PAPER, lw=0.4, zorder=3, clip_on=True)  # fmt: skip
     shots = ctx.of("shots")
@@ -92,7 +92,7 @@ def draw_free_kicks(ax, ctx: Context) -> None:
 def draw_routines(ax, ctx: Context, c: pd.DataFrame) -> None:
     """Q2: shots per corner by routine, with how often each was used."""
     table = routines(c)
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     best = table["rate"].idxmax() if table["rate"].notna().any() else None
     tones = [colour if r == best else style.NEUTRAL for r in ROUTINES]  # the best stands out
     ax.barh(list(ROUTINES), table["rate"].fillna(0), color=tones, height=0.55)
@@ -191,7 +191,7 @@ def page(ctx: Context) -> Figure:
     kpis(fig, grid, ctx, ["set_piece_xg_share", "set_piece_xg_against", "shots_per_corner",
                           "late_xg_share"])  # fmt: skip
     c = corners(ctx)
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     draw_corners(fig.add_subplot(grid[3:8, 0:4]), ctx, c)
     draw_free_kicks(fig.add_subplot(grid[3:8, 4:8]), ctx)
     draw_routines(fig.add_subplot(grid[3:7, 9:12]), ctx, c)

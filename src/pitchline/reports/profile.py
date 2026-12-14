@@ -10,12 +10,12 @@ progressive 25% closer to the goal centre.
 """
 
 import json
-from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
 from pitchline.reports import data
+from pitchline.reports.engine import Measure
 
 # zones and rules as in the gold SQL (passes.sql, team_match.sql)
 FINAL_THIRD = 70.0
@@ -33,18 +33,6 @@ PASSES = ("pass", "cross", "throw_in", "freekick_short", "freekick_crossed", "co
 OPEN_PLAY_PASSES = ("pass", "cross")
 RESTARTS = ("throw_in", "freekick_short", "freekick_crossed", "corner_short", "corner_crossed",
             "goalkick", "shot_freekick", "shot_penalty")  # fmt: skip
-
-
-@dataclass(frozen=True)
-class Measure:
-    """One catalogue entry: what it is, how to show it, and whether more is better (None for
-    a measure of style, which is ranked from the highest)."""
-
-    key: str
-    label: str
-    phase: str
-    fmt: str
-    better: bool | None
 
 
 PHASES = ("in possession", "out of possession", "chances created", "chances conceded",
@@ -414,17 +402,3 @@ def chasing(np_shots: pd.DataFrame, events: pd.DataFrame, goals: pd.DataFrame) -
     per90 = xg.reindex(minutes.index, fill_value=0) / minutes.replace(0, np.nan) * 90
     gain = per90.get("trailing") - per90.get("level")
     return gain.where(minutes.get("trailing", 0) >= MIN_STATE)
-
-
-def places(table: pd.DataFrame) -> pd.DataFrame:
-    """Each team's place on each measure among the teams with a value: 1 is the best, or the
-    highest for a measure of style."""
-    return pd.DataFrame(
-        {m.key: table[m.key].rank(ascending=m.better is False, method="min") for m in MEASURES}
-    )
-
-
-def percentiles(table: pd.DataFrame) -> pd.DataFrame:
-    """Where each team's value sits among the teams with one, from 0 (lowest) to 1 (highest),
-    whatever the direction: how unusual it is, which is what findings are picked by."""
-    return (table.rank(method="average") - 0.5) / table.notna().sum()

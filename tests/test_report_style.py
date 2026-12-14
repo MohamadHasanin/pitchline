@@ -50,15 +50,12 @@ def test_swarm_dots_never_overlap():
             assert abs(pos[i] - pos[j]) >= 9 or offsets[i] != offsets[j]
 
 
-def test_page_credits_statsbomb_and_the_strip_labels_the_team():
+def test_page_credits_statsbomb_and_the_strip_labels_its_highlight():
     values = pd.Series(np.linspace(1, 24, 24), index=[f"t{i}" for i in range(24)])
-    style.TEAM_COLOURS["t5"] = "#C60B1E"
-    try:
-        fig, grid = style.page("t5", "Title", "Subtitle", matches=7, minutes=665)
-        style.team_strip(fig.add_subplot(grid[0:3, 0:6]), values, "t5", "Measure", "{:.0f}")
-        texts = [t.get_text() for t in fig.findobj(lambda a: hasattr(a, "get_text"))]
-        assert any("Data: StatsBomb" in t and "7 matches" in t for t in texts)
-        assert "6 · 19th of 24" in texts  # ranked from the highest: 6 is 19th of 24
-    finally:
-        del style.TEAM_COLOURS["t5"]
-        plt.close("all")
+    fig, grid = style.page("Spain", "Title", "Subtitle", matches=7, minutes=665)
+    ax = fig.add_subplot(grid[0:3, 0:6])
+    style.strip(ax, values, "t5", "#C60B1E", "Measure", "{:.0f}")  # any pool, any colour
+    texts = [t.get_text() for t in fig.findobj(lambda a: hasattr(a, "get_text"))]
+    assert any("Data: StatsBomb" in t and "7 matches" in t for t in texts)
+    assert "6 · 19th of 24" in texts  # ranked from the highest: 6 is 19th of 24
+    plt.close(fig)

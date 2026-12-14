@@ -3,16 +3,14 @@ pizza), and the summary and full-profile pages of the opposition report (finding
 their 24-team strips, how to beat them, and a verdict on every measure)."""
 
 import json
-import textwrap
 
-import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
-from mplsoccer import PyPizza
 
 from pitchline.adapters.statsbomb import SILVER_DIR
-from pitchline.reports import profile, style
+from pitchline.reports import engine, profile, style
+from pitchline.reports.charts import kpis, pizza, profile_page, wrap
 from pitchline.reports.context import Context
 
 # the pizza on the cover: a few measures per phase, with short labels
@@ -31,7 +29,6 @@ PIZZA = {
     "xg_against": "xG\nconceded",
     "set_piece_xg_share": "Set-piece\nxG share",
 }
-VERDICT_TONES = {"high": "accent", "low": style.INK, "median": style.NEUTRAL}
 # the full profile's pages: phases that fit together on a page
 PROFILE_PAGES = (
     (profile.IN_POSS,),
@@ -95,33 +92,14 @@ def record_line(table: pd.DataFrame) -> str:
 def quality_percentiles(ctx: Context) -> pd.Series:
     """Percentile 0-100 of each pizza measure, oriented so more is better for quality
     measures (e.g. a low PPDA scores high), and plain for measures of style."""
-    pct = profile.percentiles(ctx.profile).loc[ctx.team, list(PIZZA)]
-    flip = [k for k in PIZZA if profile.BY_KEY[k].better is False]
-    pct[flip] = 1 - pct[flip]
-    return (pct * 100).round().astype(int)
+    return engine.oriented_percentiles(ctx.profile, ctx.team,
+                                       [profile.BY_KEY[k] for k in PIZZA])  # fmt: skip
 
 
 def draw_pizza(ax, ctx: Context) -> None:
-    values = quality_percentiles(ctx)
-    colour = style.accent(ctx.team)
-    pizza = PyPizza(params=list(PIZZA.values()), background_color=style.PAPER,
-                    straight_line_color=style.FAINT, last_circle_color=style.LINES,
-                    other_circle_color=style.FAINT, other_circle_ls="-",
-                    straight_line_lw=0.8, last_circle_lw=1, other_circle_lw=0.6,
-                    inner_circle_size=12)  # fmt: skip
-    pizza.make_pizza(
-        values.tolist(), ax=ax, param_location=112, slice_colors=[colour] * len(values),
-        value_colors=[style.PAPER] * len(values), value_bck_colors=[colour] * len(values),
-        blank_alpha=0.12, kwargs_slices={"edgecolor": style.PAPER, "lw": 1.2, "zorder": 2},
-        kwargs_params={"fontsize": 7, "color": style.INK, "va": "center"},
-        kwargs_values={"fontsize": 7, "color": style.PAPER, "zorder": 3,
-                       "bbox": {"edgecolor": style.PAPER, "facecolor": colour,
-                                "boxstyle": "round,pad=0.2", "lw": 1}},
-    )  # fmt: skip
-    ax.set_title("Profile against the 24 teams", fontsize=10, pad=24)
-    ax.text(0.5, -0.1, "Percentile among the 24 teams. For pressing (PPDA) and xG conceded, "
-            "higher is better.", transform=ax.transAxes, ha="center", fontsize=7,
-            color=style.MUTED)  # fmt: skip
+    pizza(ax, list(PIZZA.values()), quality_percentiles(ctx).tolist(), ctx.colour,
+          "Profile against the 24 teams", "Percentile among the 24 teams. For pressing "
+          "(PPDA) and xG conceded, higher is better.")  # fmt: skip
 
 
 def draw_results(ax, table: pd.DataFrame, team: str) -> None:
@@ -159,12 +137,7 @@ def cover_page(ctx: Context) -> Figure:
         len(ctx.matches),
         ctx.minutes,
     )
-    for i, key in enumerate(["possession_share", "npxg", "xg_against", "ppda"]):
-        m = profile.BY_KEY[key]
-        place, of = ctx.place(key)
-        style.kpi(fig.add_subplot(grid[0:2, i * 3 : (i + 1) * 3]),
-                  m.fmt.format(ctx.profile.loc[ctx.team, key]), m.label, ctx.team, place,
-                  of)  # fmt: skip
+    kpis(fig, grid, ctx, ["possession_share", "npxg", "xg_against", "ppda"])
     ax = fig.add_subplot(grid[3:12, 0:6])
     draw_results(ax, table, ctx.team)
     ax.set_title("Matches", loc="left", pad=8)
@@ -173,10 +146,6 @@ def cover_page(ctx: Context) -> Figure:
 
 
 # --- summary (opposition report)
-
-
-def wrap(text: str, width: int) -> str:
-    return textwrap.fill(text, width)
 
 
 def summary_page(ctx: Context, chosen: list, beat: list[str]) -> Figure:
@@ -189,7 +158,7 @@ def summary_page(ctx: Context, chosen: list, beat: list[str]) -> Figure:
         len(ctx.matches),
         ctx.minutes,
     )
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     for i, f in enumerate(chosen):
         top = 0.845 - i * 0.12
         fig.text(0.05, top - 0.005, f"{i + 1}", fontsize=16, weight="bold", color=colour,
@@ -199,8 +168,8 @@ def summary_page(ctx: Context, chosen: list, beat: list[str]) -> Figure:
                  va="top")  # fmt: skip
         m = profile.BY_KEY[f.key]
         strip = fig.add_axes((0.6, top - 0.085, 0.365, 0.07))  # level with its finding
-        style.team_strip(
-            strip, ctx.profile[f.key], ctx.team, "", m.fmt, m.better, show_place=False
+        style.strip(
+            strip, ctx.profile[f.key], ctx.team, ctx.colour, "", m.fmt, m.better, show_place=False
         )  # the headline gives the rank
         strip.set_xticks([])  # the value and the place are in the label
     fig.add_artist(Rectangle((0.05, 0.085), 0.915, 0.13, color=colour, alpha=0.08,
@@ -214,60 +183,12 @@ def summary_page(ctx: Context, chosen: list, beat: list[str]) -> Figure:
 # --- full profile (opposition report)
 
 
-def mini_strip(ax, values: pd.Series, team: str) -> None:
-    """All teams as small dots on one line, the team's in its colour, the median a tick."""
-    values = values.dropna()
-    x = values.to_numpy(dtype=float)
-    width_pt = ax.get_window_extent().width * 72 / ax.figure.dpi
-    offsets = style.swarm(x, width_pt, size_pt=4) * 0.6
-    mine = values.index == team
-    ax.scatter(x[~mine], offsets[~mine], s=7, color=style.NEUTRAL, lw=0, zorder=2)
-    ax.scatter(x[mine], offsets[mine], s=26, color=style.accent(team), edgecolor=style.PAPER,
-               lw=0.6, zorder=3)  # fmt: skip
-    ax.axvline(np.median(x), color=style.MUTED, lw=0.6, ls=(0, (2, 2)), zorder=1)
-    pad = np.ptp(x) * 0.05 or 1.0
-    ax.set_xlim(x.min() - pad, x.max() + pad)
-    ax.set_ylim(-2.2, 2.2)
-    ax.set_axis_off()
-
-
-def profile_page(ctx: Context, rows: list, phases: tuple[str, ...], n: int, total: int):
-    fig, _ = style.page(
-        ctx.team,
-        f"Full profile ({n} of {total})",
-        "Every measure against the 24 teams: high or low = top or bottom quarter; "
-        "the dot is the team, the tick the median",
-        len(ctx.matches),
-        ctx.minutes,
-    )
-    colour = style.accent(ctx.team)
-    y = 0.845
-    step = 0.73 / (sum(1 for r in rows if r.phase in phases) + 1.6 * len(phases))
-    for phase in phases:
-        fig.text(0.05, y, phase.capitalize(), fontsize=10.5, weight="bold", va="top")
-        y -= step * 1.6
-        for r in (r for r in rows if r.phase == phase):
-            tone = colour if r.verdict == "high" else VERDICT_TONES[r.verdict]
-            label = {"high": "HIGH", "low": "LOW", "median": "median"}[r.verdict]
-            fig.text(0.05, y, label, fontsize=6.5, weight="bold", va="top",
-                     color=style.PAPER if r.verdict != "median" else style.MUTED,
-                     bbox={"boxstyle": "round,pad=0.25", "facecolor": tone,
-                           "edgecolor": "none"} if r.verdict != "median" else None)  # fmt: skip
-            fig.text(0.1, y, r.label, fontsize=7.5, va="top", weight="semibold")
-            fig.text(0.375, y, r.shown, fontsize=7.5, va="top", ha="right", color=tone
-                     if r.verdict != "median" else style.INK)  # fmt: skip
-            fig.text(0.385, y, r.rank, fontsize=7, va="top", color=style.MUTED)
-            strip = fig.add_axes((0.505, y - step * 0.75, 0.12, step * 0.8))
-            mini_strip(strip, ctx.profile[r.key], ctx.team)
-            fig.text(0.64, y, wrap(r.advice, 78), fontsize=7, va="top",
-                     color=style.INK if r.verdict != "median" else style.MUTED)  # fmt: skip
-            y -= step
-        y -= step * 0.4
-    return fig
-
-
 def profile_pages(ctx: Context, rows: list) -> list[Figure]:
+    subtitle = ("Every measure against the 24 teams: high or low = top or bottom quarter; "
+                "the dot is the team, the tick the median")  # fmt: skip
     return [
-        profile_page(ctx, rows, phases, i + 1, len(PROFILE_PAGES))
+        profile_page(
+            ctx, rows, phases, f"Full profile ({i + 1} of {len(PROFILE_PAGES)})", subtitle
+        )  # fmt: skip
         for i, phases in enumerate(PROFILE_PAGES)
     ]

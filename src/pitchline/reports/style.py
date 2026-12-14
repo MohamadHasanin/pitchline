@@ -175,14 +175,14 @@ def footer(fig: Figure, matches: int, minutes: float) -> None:
              ha="right", va="center")  # fmt: skip
 
 
-def kpi(ax: Axes, value: str, label: str, team: str, place: int | None = None, of: int = 24):
-    """A headline number: the value, what it is, and the team's place among the teams."""
+def kpi(ax: Axes, value: str, label: str, colour: str, place: int | None = None, of: int = 24):
+    """A headline number: the value, what it is, and its place in the pool, in `colour`."""
     ax.set_axis_off()
     ax.text(0, 0.62, value, fontsize=24, weight="bold", va="center", transform=ax.transAxes)
     ax.text(0, 0.22, label, fontsize=8.5, color=MUTED, va="center", transform=ax.transAxes)
     if place is not None:
         ax.text(0, 0.98, f"{ordinal(place)} of {of}", fontsize=8, weight="semibold",
-                color=accent(team), va="top", transform=ax.transAxes)  # fmt: skip
+                color=colour, va="top", transform=ax.transAxes)  # fmt: skip
 
 
 def swarm(x: np.ndarray, width_pt: float, size_pt: float) -> np.ndarray:
@@ -203,33 +203,34 @@ def swarm(x: np.ndarray, width_pt: float, size_pt: float) -> np.ndarray:
     return offsets
 
 
-def team_strip(
+def strip(
     ax: Axes,
     values: pd.Series,
-    team: str,
+    highlight: str,
+    colour: str,
     label: str,
     fmt: str = "{:.1f}",
     higher_is_better: bool | None = None,
     show_place: bool = True,
 ) -> None:
-    """All teams as dots on one axis, the subject team highlighted and labelled with its value
-    and place (unless `show_place` is off, e.g. when a sentence beside it already says it),
-    and the median marked: how unusual the team is on this measure. Teams without a value
-    (e.g. never behind in a match) are left out."""
+    """A pool (e.g. the 24 teams, a position's players) as dots on one axis, `highlight`
+    drawn in `colour` and labelled with its value and place (unless `show_place` is off,
+    e.g. when a sentence beside it already says it), and the median marked: how unusual it
+    is on this measure. Members without a value (e.g. never behind) are left out."""
     values = values.dropna()
     x = values.to_numpy(dtype=float)
     width_pt = ax.get_window_extent().width * 72 / ax.figure.dpi
     offsets = swarm(x, width_pt, size_pt=9)
-    is_team = values.index == team
+    is_team = values.index == highlight
     ax.scatter(x[~is_team], offsets[~is_team], s=42, color=NEUTRAL, edgecolor=PAPER, lw=0.8,
                zorder=2)  # fmt: skip
-    ax.scatter(x[is_team], offsets[is_team], s=95, color=accent(team), edgecolor=PAPER, lw=1.2,
+    ax.scatter(x[is_team], offsets[is_team], s=95, color=colour, edgecolor=PAPER, lw=1.2,
                zorder=3)  # fmt: skip
     median = float(np.median(x))
     ax.axvline(median, color=MUTED, lw=0.8, ls=(0, (2, 2)), zorder=1)
     ax.text(median, -2.5, " median", fontsize=7, color=MUTED, ha="left", va="bottom")
-    value = values[team]
-    place = rank(values, team, higher_is_better)
+    value = values[highlight]
+    place = rank(values, highlight, higher_is_better)
     ax.annotate(
         f"{fmt.format(value)} · {ordinal(place)} of {len(values)}"
         if show_place
@@ -241,7 +242,7 @@ def team_strip(
         va="top",
         fontsize=8,
         weight="semibold",
-        color=accent(team),
+        color=colour,
         bbox={"boxstyle": "round,pad=0.2", "facecolor": PAPER, "edgecolor": "none"},
         zorder=4,
     )
