@@ -3,6 +3,7 @@ of the tournament it covers, and the score at any moment (game state). The penal
 (period 5) is left out everywhere, as in the gold tables."""
 
 import json
+import unicodedata
 
 import pandas as pd
 
@@ -21,6 +22,13 @@ def teams() -> pd.Series:
     """Every team's name, by team id."""
     lineups = pd.read_parquet(LINEUPS_DIR, columns=["team_id", "team_name"]).drop_duplicates()
     return lineups.set_index("team_id")["team_name"].sort_values()
+
+
+def plain(text: str) -> str:
+    """Text to match names on: no accents, lower case, single spaces ("Simón" -> "simon")."""
+    folded = unicodedata.normalize("NFKD", text)
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    return " ".join(folded.casefold().replace("_", " ").split())
 
 
 def find_team(name: str) -> tuple[str, str]:

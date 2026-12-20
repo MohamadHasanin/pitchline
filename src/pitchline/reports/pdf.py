@@ -7,6 +7,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 
+from pitchline.reports.data import plain
+
 THUMBNAIL_DPI = 60  # first pages as small PNGs for the README, rebuilt with the reports
 
 
@@ -27,5 +29,6 @@ def write(pages: list, path: Path, title: str) -> Path:
 
 
 def slug(name: str) -> str:
-    """A file name for a team or player: lower case, underscores for spaces."""
-    return name.lower().replace(" ", "_")
+    """A file name for a team or player: plain letters, lower case, underscores for spaces
+    ("Unai Simón" -> "unai_simon")."""
+    return plain(name).replace(" ", "_")

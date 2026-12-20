@@ -12,6 +12,7 @@ Success rates (save %, take-on success, aerial and long-ball rates, npxG per sho
 least MIN_ATTEMPTS attempts: one take-on out of one is not "100%".
 """
 
+import difflib
 from dataclasses import dataclass
 
 import numpy as np
@@ -20,6 +21,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 from pitchline.reports import data, engine, positions, templates
 
+MIN_PROFILED = 180.0  # player_totals' floor: who gets a profile at all
 MIN_RANKED = 270.0  # minutes to be ranked; 180-270 is profiled but flagged
 MIN_ATTEMPTS = 5
 SIMILAR = 5
@@ -119,3 +121,48 @@ def similar(players: Players, name: str, n: int = SIMILAR) -> pd.Series:
     z = z.fillna(0.0)
     scores = pd.Series(cosine_similarity(z.loc[[name]], z)[0], index=z.index)
     return scores.drop(name).nlargest(n)
+
+
+def matching(names: list[str], words: list[str], whole: bool) -> list[str]:
+    """The names where every typed word is a whole word of the name, or starts one."""
+
+    def fits(name: str) -> bool:
+        parts = data.plain(name).split()
+        return all(any(p == w if whole else p.startswith(w) for p in parts) for w in words)
+
+    return [n for n in names if fits(n)]
+
+
+def find(players: Players, query: str) -> str:
+    """The profiled player a name refers to, typed in any case and with or without accents:
+    the exact name; else the one player with every typed word as a whole word of his name
+    ("simon" for Unai Simón, not Xavi Simons); else the one whose words they start ("unai
+    sim"). Several matches, a player under 180 minutes, or none: an error saying so, with the
+    names to choose from."""
+    wanted = data.plain(query)
+    names = list(players.table.index)
+    exact = [n for n in names if data.plain(n) == wanted]
+    if exact:
+        return exact[0]
+    words = wanted.split()
+    for whole in (True, False):
+        hits = matching(names, words, whole)
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            teams = players.table.loc[hits, "team"]
+            listed = "; ".join(f"{n} ({t})" for n, t in teams.items())
+            raise ValueError(f"{query!r} matches {len(hits)} players: {listed}")
+    played = data.gold("player_match").groupby("player_name")["minutes"].sum()
+    short = matching(list(played.index), words, whole=False)
+    if short:
+        n = short[0]
+        raise ValueError(f"{n} played {played[n]:.0f} minutes: profiles need "
+                         f"{MIN_PROFILED:.0f}")  # fmt: skip
+    # suggestions: close to a whole name, or to one word of a name (a typo in a surname)
+    keys = {data.plain(n): n for n in names}
+    keys.update({w: n for n in names for w in data.plain(n).split() if len(w) > 3})
+    close = difflib.get_close_matches(wanted, list(keys), n=5, cutoff=0.75)
+    suggested = list(dict.fromkeys(keys[c] for c in close))
+    hint = f"; did you mean: {', '.join(suggested)}?" if suggested else ""
+    raise ValueError(f"no player called {query!r}{hint}")
