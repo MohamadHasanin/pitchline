@@ -1,4 +1,4 @@
-"""The findings engine: from a team's 53-measure profile, the 3-5 things that set it apart
+"""The team findings: from a team's 53-measure profile, the 3-5 things that set it apart
 from the other 23 teams, each as a sentence with its number and rank and a coaching
 implication for the staff preparing to face it, plus "how to beat them".
 
@@ -10,20 +10,17 @@ A measure is a headline finding only when the team is in the top or bottom quart
 The most unusual come first (furthest from the median by rank, then by distance in spread),
 at most two per phase of play, so one phase can't take every slot, and one per group of
 measures that say the same thing (e.g. high turnovers and regain height).
-"""
 
-from dataclasses import dataclass
+The rules are the shared engine's (engine.py); this module holds what is the team report's
+own: the texts, the related measures, which page backs each, and how to beat them.
+"""
 
 import pandas as pd
 
-from pitchline.reports import profile, style
+from pitchline.reports import engine, profile
+from pitchline.reports.engine import Finding
 
-MOST, FEWEST = 5, 3
-PER_PHASE = 2
-QUARTER = 0.25  # a finding is in the top or bottom quarter of the teams
-THIRD = 1 / 3  # the bar is lowered to a third when fewer than FEWEST pass it
 HOW_TO_BEAT = 3
-MEDIAN_ADVICE = "Nothing unusual: no specific plan needed."
 # measures that tell the same story: only one of each group becomes a finding
 RELATED = (
     {"ppda", "high_turnovers", "regain_height"},  # pressing high
@@ -397,7 +394,7 @@ BUILD_UP = {"possession_share", "pass_completion", "long_ball_share", "goal_kick
 
 def page_of(key: str) -> str:
     """The title of the page with the charts behind a measure."""
-    phase = profile.BY_KEY[key].phase
+    phase = profile.BY_KEY[key].group
     if phase == profile.IN_POSS:
         if key in BUILD_UP:
             return "In possession: build-up"
@@ -405,129 +402,24 @@ def page_of(key: str) -> str:
     return PAGES[phase]
 
 
-@dataclass(frozen=True)
-class Finding:
-    team: str
-    key: str
-    phase: str
-    value: float
-    percentile: float  # 0 lowest .. 1 highest among the teams with a value
-    side: str  # "high" or "low"
-    rank: str  # e.g. "the 2nd highest of 24"
-    headline: str
-    implication: str
-    weakness: bool  # the team is on the bad side of a quality measure
-    verdict: str  # "high" or "low" (top or bottom quarter), or "median" in between
-    label: str  # the measure, e.g. "Pressing distance to the carrier, m"
-    shown: str  # the value as displayed, e.g. "2.62"
-
-    @property
-    def extremeness(self) -> float:
-        return abs(self.percentile - 0.5)
-
-    @property
-    def text(self) -> str:
-        """The sentence for the full profile: the headline, or a plain one near the median."""
-        if self.verdict != "median":
-            return self.headline
-        label = lower(self.label)
-        return f"{self.team} are close to the median on {label}: {self.shown}, {self.rank}."
-
-    @property
-    def advice(self) -> str:
-        """The implication for the full profile; none near the median."""
-        return self.implication if self.verdict != "median" else MEDIAN_ADVICE
-
-
-def lower(label: str) -> str:
-    """A label inside a sentence: lower-case first letter, unless it starts an acronym
-    (PPDA, xG stays as is)."""
-    return label if label[:2].isupper() or label[0].islower() else label[0].lower() + label[1:]
-
-
-def verdict(percentile: float) -> str:
-    """high or low in the top or bottom quarter of the teams, else median."""
-    if percentile >= 1 - QUARTER:
-        return "high"
-    return "low" if percentile <= QUARTER else "median"
-
-
-def rank_text(values: pd.Series, team: str, side: str) -> str:
-    """'the highest of 24', '3rd lowest of 21', among the teams with a value."""
-    values = values.dropna()
-    place = int(values.rank(ascending=side == "low", method="min")[team])
-    word = "highest" if side == "high" else "lowest"
-    nth = "the" if place == 1 else style.ordinal(place)
-    return f"{nth} {word} of {len(values)}"
-
-
-def candidates(table: pd.DataFrame, team: str) -> list[Finding]:
-    """Every measure the team has a value for, as a finding on its side of the median, most
-    unusual first: by rank, then by how far it is from the median in units of spread."""
-    pct = profile.percentiles(table)
-    spread = (table - table.median()).abs() / table.std().replace(0, 1)
-    out = []
-    for m in profile.MEASURES:
-        value = table.loc[team, m.key]
-        if pd.isna(value):
-            continue
-        p = float(pct.loc[team, m.key])
-        side = "high" if p >= 0.5 else "low"
-        high, high_do, low, low_do = TEXTS[m.key]
-        fill = {"team": team, "value": m.fmt.format(value),
-                "rank": rank_text(table[m.key], team, side)}  # fmt: skip
-        weakness = m.better is not None and (side == "high") != m.better
-        out.append(
-            Finding(
-                team=team,
-                key=m.key,
-                phase=m.phase,
-                value=float(value),
-                percentile=p,
-                side=side,
-                rank=fill["rank"],
-                headline=(high if side == "high" else low).format(**fill),
-                implication=high_do if side == "high" else low_do,
-                weakness=weakness,
-                verdict=verdict(p),
-                label=m.label,
-                shown=fill["value"],
-            )
-        )
-    order = {f.key: (-f.extremeness, -spread.loc[team, f.key]) for f in out}
-    return sorted(out, key=lambda f: order[f.key])
-
-
-def related(a: Finding, b: Finding) -> bool:
-    """Whether two findings tell the same story."""
-    return any({a.key, b.key} <= group for group in RELATED)
-
-
-def select(pool: list[Finding], bar: float = QUARTER) -> list[Finding]:
-    """Up to MOST findings from the pool (most unusual first) in the top or bottom `bar` of
-    the teams, at most PER_PHASE per phase; the bar drops to a third if fewer than FEWEST
-    pass it."""
-    chosen: list[Finding] = []
-    per_phase: dict[str, int] = {}
-    for f in pool:
-        if f.extremeness < 0.5 - bar or len(chosen) == MOST:
-            continue
-        if per_phase.get(f.phase, 0) == PER_PHASE or any(related(f, c) for c in chosen):
-            continue
-        chosen.append(f)
-        per_phase[f.phase] = per_phase.get(f.phase, 0) + 1
-    if len(chosen) < FEWEST and bar < THIRD:
-        return select(pool, THIRD)
-    return chosen
+CATALOGUE = engine.Catalogue(
+    measures=profile.MEASURES,
+    texts=TEXTS,
+    name_field="team",
+    median_text="{team} are close to the median on {label}: {value}, {rank}.",
+    median_advice="Nothing unusual: no specific plan needed.",
+    related=RELATED,
+    per_group=2,  # at most two headline findings per phase of play
+)
 
 
 def how_to_beat(pool: list[Finding]) -> list[str]:
     """Three ways to beat the team: the implications of its most marked weaknesses (the bad
     side of a quality measure, in the top or bottom third), taken in BEATING_ORDER and one
     per phase first, then any other weakness, then its most unusual measures of style."""
-    marked = [f for f in pool if f.extremeness >= 0.5 - THIRD]  # pool: most unusual first
-    weak = sorted((f for f in marked if f.weakness), key=lambda f: BEATING_ORDER.index(f.phase))
-    first_per_phase = [f for i, f in enumerate(weak) if f.phase not in {w.phase for w in weak[:i]}]
+    marked = [f for f in pool if f.extremeness >= 0.5 - engine.THIRD]  # most unusual first
+    weak = sorted((f for f in marked if f.weakness), key=lambda f: BEATING_ORDER.index(f.group))
+    first_per_phase = [f for i, f in enumerate(weak) if f.group not in {w.group for w in weak[:i]}]
     of_style = [f for f in marked if profile.BY_KEY[f.key].better is None]
     picked: list[Finding] = []
     for f in first_per_phase + weak + of_style:
@@ -537,13 +429,11 @@ def how_to_beat(pool: list[Finding]) -> list[str]:
 
 
 def full_profile(table: pd.DataFrame, team: str) -> list[Finding]:
-    """Every measure the team has a value for, in catalogue order (phase by phase), each with
-    its verdict, sentence and implication."""
-    by_key = {f.key: f for f in candidates(table, team)}
-    return [by_key[m.key] for m in profile.MEASURES if m.key in by_key]
+    """Every measure the team has a value for, phase by phase, with its verdict."""
+    return engine.full_profile(CATALOGUE, table, team)
 
 
 def findings(table: pd.DataFrame, team: str) -> tuple[list[Finding], list[str]]:
-    """The team's findings and its 'how to beat them'."""
-    pool = candidates(table, team)
-    return select(pool), how_to_beat(pool)
+    """The team's headline findings and its 'how to beat them'."""
+    pool = engine.candidates(CATALOGUE, table, team)
+    return engine.select(CATALOGUE, pool), how_to_beat(pool)

@@ -6,7 +6,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 
 from pitchline.reports import profile, style
-from pitchline.reports.charts import clip_to_pitch, kpis, match_bars, shade
+from pitchline.reports.charts import density_map, kpis, match_bars
 from pitchline.reports.context import Context
 from pitchline.schema import PITCH_WIDTH
 
@@ -30,7 +30,7 @@ def draw_block(ax, ctx: Context) -> None:
                                             ("length", "team_length"),
                                             ("width", "team_width"))}  # fmt: skip
     pitch = style.draw_pitch(ax)
-    colour = style.accent(ctx.team)
+    colour = ctx.colour
     for shape, kwargs in (
         (median, {"facecolor": "none", "edgecolor": style.MUTED, "ls": (0, (3, 2)), "lw": 1}),
         (mine, {"facecolor": colour, "alpha": 0.22, "edgecolor": "none"}),
@@ -56,12 +56,7 @@ def draw_block(ax, ctx: Context) -> None:
 
 def draw_regains(ax, ctx: Context) -> None:
     won = profile.regains(ctx.of("actions"), ctx.of("extra"))
-    pitch = style.draw_pitch(ax)
-    before = len(ax.collections)
-    pitch.kdeplot(won["x"], won["y"], ax=ax, fill=True, levels=40, thresh=0.08,
-                  cmap=shade(ctx.team), zorder=0)  # fmt: skip
-    for artist in ax.collections[before:]:
-        clip_to_pitch(ax, artist)
+    pitch = density_map(ax, won["x"], won["y"], ctx.colour)
     height = ctx.profile.loc[ctx.team, "regain_height"]
     pitch.lines(height, 0, height, PITCH_WIDTH, ax=ax, color=style.INK, lw=1,
                 linestyle=(0, (3, 2)), zorder=3)  # fmt: skip

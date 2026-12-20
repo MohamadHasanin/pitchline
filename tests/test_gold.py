@@ -483,3 +483,13 @@ def test_team_shape_is_in_range_and_agrees_with_possession_and_pressing(gold):
     by_team = teams.groupby("team_id")[["defensive_line_height", "possession_share", "ppda"]]
     corr = by_team.mean().corr()["defensive_line_height"]
     assert corr["possession_share"] > 0.5 and corr["ppda"] < -0.5
+
+
+def test_player_totals_come_in_a_set_order(gold):
+    """By team, minutes (rounded: summed in parallel, equal totals can differ in the 13th
+    decimal) and player_id, so every rebuild writes the same rows in the same order."""
+    totals = gold["player_totals"]
+    key = totals.assign(rounded=totals["minutes"].round(6))
+    ordered = key.sort_values(["team_name", "rounded", "player_id"],
+                              ascending=[True, False, True])  # fmt: skip
+    assert totals["player_id"].tolist() == ordered["player_id"].tolist()

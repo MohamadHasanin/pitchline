@@ -12,9 +12,6 @@
 import argparse
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-from matplotlib.backends.backend_pdf import PdfPages
-
 from pitchline.reports import (
     chances,
     context,
@@ -25,9 +22,9 @@ from pitchline.reports import (
     profile,
     set_pieces,
 )
+from pitchline.reports.pdf import slug, write
 
 REPORTS_DIR = Path("reports")
-THUMBNAIL_DPI = 60  # first pages as small PNGs for the README, rebuilt with the reports
 DEFAULT_TEAMS = ("England", "Spain")
 
 
@@ -52,27 +49,6 @@ def opposition_pages(ctx: context.Context) -> list:
     rows = findings.full_profile(ctx.profile, ctx.team)
     return [front.summary_page(ctx, chosen, beat), *front.profile_pages(ctx, rows),
             *evidence(ctx)]  # fmt: skip
-
-
-def write(pages: list, path: Path, title: str) -> Path:
-    """A multi-page PDF, one figure per page, with the data credit in its metadata, and its
-    first page as a PNG in thumbnails/ next to it."""
-    thumbnail = path.parent / "thumbnails" / f"{path.stem}.png"
-    thumbnail.parent.mkdir(parents=True, exist_ok=True)
-    pages[0].savefig(thumbnail, dpi=THUMBNAIL_DPI)
-    # no creation date: the same data gives the same file, so rebuilds don't churn in git
-    metadata = {"Title": title, "Author": "pitchline",
-                "Subject": "Data: StatsBomb open data, UEFA Euro 2024",
-                "CreationDate": None}  # fmt: skip
-    with PdfPages(path, metadata=metadata) as pdf:
-        for fig in pages:
-            pdf.savefig(fig)
-            plt.close(fig)
-    return path
-
-
-def slug(team: str) -> str:
-    return team.lower().replace(" ", "_")
 
 
 def reports(team: str, out: Path = REPORTS_DIR, tables=None) -> list[Path]:
