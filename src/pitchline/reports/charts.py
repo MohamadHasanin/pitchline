@@ -137,18 +137,20 @@ def shot_map(ax: Axes, shots: pd.DataFrame, colour: str, title: str) -> None:
 
 
 def pizza(ax: Axes, labels: list[str], values: list[int], colour: str, title: str,
-          note: str) -> None:  # fmt: skip
-    """Percentiles 0-100 as a pizza on a polar axis, one slice per label."""
+          note: str, shown: list[str] | None = None, label_size: float = 7) -> None:  # fmt: skip
+    """Percentiles 0-100 as a pizza on a polar axis, one slice per label; `shown` puts other
+    text in the value boxes (e.g. the raw value per 90) while slices keep the percentile."""
     chart = PyPizza(params=labels, background_color=style.PAPER,
                     straight_line_color=style.FAINT, last_circle_color=style.LINES,
                     other_circle_color=style.FAINT, other_circle_ls="-",
                     straight_line_lw=0.8, last_circle_lw=1, other_circle_lw=0.6,
                     inner_circle_size=12)  # fmt: skip
     chart.make_pizza(
-        values, ax=ax, param_location=112, slice_colors=[colour] * len(values),
+        values, alt_text_values=shown, ax=ax, param_location=112,
+        slice_colors=[colour] * len(values),
         value_colors=[style.PAPER] * len(values), value_bck_colors=[colour] * len(values),
         blank_alpha=0.12, kwargs_slices={"edgecolor": style.PAPER, "lw": 1.2, "zorder": 2},
-        kwargs_params={"fontsize": 7, "color": style.INK, "va": "center"},
+        kwargs_params={"fontsize": label_size, "color": style.INK, "va": "center"},
         kwargs_values={"fontsize": 7, "color": style.PAPER, "zorder": 3,
                        "bbox": {"edgecolor": style.PAPER, "facecolor": colour,
                                 "boxstyle": "round,pad=0.2", "lw": 1}},
@@ -181,8 +183,10 @@ def profile_page(subject: Subject, rows: list[Finding], groups: tuple[str, ...],
     fig, _ = style.page(subject.team, title, subtitle, len(subject.matches), subject.minutes)
     colour = subject.colour
     tones = {"high": colour, "low": style.INK, "median": style.NEUTRAL}
+    groups = tuple(g for g in groups if any(r.group == g for r in rows))  # none: no header
     y = 0.845
-    step = 0.73 / (sum(1 for r in rows if r.group in groups) + 1.6 * len(groups))
+    # each group takes a header (1.6 rows) and a gap after it (0.4)
+    step = 0.73 / (sum(1 for r in rows if r.group in groups) + 2.0 * len(groups))
     for group in groups:
         fig.text(0.05, y, group.capitalize(), fontsize=10.5, weight="bold", va="top")
         y -= step * 1.6

@@ -37,11 +37,13 @@ ATTEMPTS = {
 class Players:
     """Everyone profiled: `table` holds one row per player (by name) with who he is, his
     scores and role fits; `pools` each family's template metrics, and `percentiles` the
-    same, oriented so more is better (0-100)."""
+    same, oriented so more is better (0-100); `values` every metric of every player (for
+    figures outside the template, such as space on receiving)."""
 
     table: pd.DataFrame
     pools: dict[str, pd.DataFrame]
     percentiles: dict[str, pd.DataFrame]
+    values: pd.DataFrame
 
     def pool_of(self, name: str) -> pd.DataFrame:
         return self.pools[self.table.loc[name, "family"]]
@@ -105,7 +107,7 @@ def build(totals: pd.DataFrame | None = None, played: pd.DataFrame | None = None
         )
     table = pd.concat(rows)
     table.index.name = "player"
-    return Players(table=table, pools=pools, percentiles=pcts)
+    return Players(table=table, pools=pools, percentiles=pcts, values=totals)
 
 
 def similar(players: Players, name: str, n: int = SIMILAR) -> pd.Series:
