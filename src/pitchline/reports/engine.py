@@ -88,14 +88,18 @@ def places(table: pd.DataFrame, measures: list[Measure]) -> pd.DataFrame:
     )
 
 
-def oriented_percentiles(table: pd.DataFrame, name: str, measures: list[Measure]) -> pd.Series:
-    """Percentiles 0-100 of one member, oriented so more is better for quality measures (a
-    low PPDA scores high) and plain for measures of style: for pizzas and overall scores."""
-    keys = [m.key for m in measures]
-    pct = percentiles(table[keys]).loc[name]
+def oriented(table: pd.DataFrame, measures: list[Measure]) -> pd.DataFrame:
+    """Every member's percentiles (0 to 1) on the measures, turned so more is better for
+    quality measures (a low PPDA scores high) and plain for measures of style."""
+    pct = percentiles(table[[m.key for m in measures]])
     flip = [m.key for m in measures if m.better is False]
     pct[flip] = 1 - pct[flip]
-    return (pct * 100).round().astype(int)
+    return pct
+
+
+def oriented_percentiles(table: pd.DataFrame, name: str, measures: list[Measure]) -> pd.Series:
+    """One member's oriented percentiles, 0-100: for pizzas."""
+    return (oriented(table, measures).loc[name] * 100).round().astype(int)
 
 
 def lower(label: str) -> str:
