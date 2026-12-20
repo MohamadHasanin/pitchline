@@ -28,6 +28,7 @@ TEAMS ?= England Spain
 reports:  # e.g. make reports TEAMS="Croatia Czech_Republic"
 	uv run python -m pitchline.reports.opposition $(foreach t,$(TEAMS),--team "$(t)")
 	uv run python -m pitchline.reports.scouting
+	uv run python -m pitchline.reports.tournament
 
 player:  # one player's scouting profile, e.g. make player PLAYER="Lamine Yamal"
 	uv run python -m pitchline.reports.scouting --player "$(PLAYER)"

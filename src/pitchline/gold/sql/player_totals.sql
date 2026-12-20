@@ -546,4 +546,6 @@ SELECT
 FROM players AS p
 JOIN positions AS pos ON pos.player_id = p.player_id
 CROSS JOIN settings AS s
-ORDER BY p.team_name, p.minutes DESC
+-- a set order on every run: minutes are summed in parallel, so equal totals (full matches)
+-- can differ in the 13th decimal; rounded, they tie, and player_id decides
+ORDER BY p.team_name, round(p.minutes, 6) DESC, p.player_id

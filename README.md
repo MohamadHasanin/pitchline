@@ -1,18 +1,61 @@
 # pitchline
-Football analytics pipeline: raw event data → canonical schema → match and scouting reports. First use case: Euro 2024 (StatsBomb open data).
+Football analytics pipeline: raw event data → canonical schema → match and scouting reports. First use case: UEFA Euro 2024, from StatsBomb's open data (events and 360 freeze frames).
 
-## Data sources and credits
-- **Event data:** [StatsBomb open data](https://github.com/statsbomb/open-data), Euro 2024. Every chart and report credits StatsBomb as the data source, as their user agreement requires.
-- **xT grid:** Karun Singh, ["Introducing Expected Threat (xT)"](https://karun.in/blog/expected-threat.html). The published 12 × 8 grid, fitted on the 2017/18 Premier League season, is stored unchanged in `src/pitchline/metrics/xt_grid.json`.
-- **SPADL vocabulary:** action types, results and body parts follow [socceraction](https://github.com/ML-KULeuven/socceraction) (MIT licence), from Decroos et al., "Actions Speak Louder than Goals: Valuing Player Actions in Soccer" (KDD 2019).
-- **Charts:** pitches and the profile pizza are drawn with [mplsoccer](https://github.com/andrewRowlinson/mplsoccer) (MIT licence) on matplotlib.
-- **Font:** [Inter](https://github.com/rsms/inter) by Rasmus Andersson, under the SIL Open Font License 1.1. Its Regular, SemiBold and Bold files are bundled in `src/pitchline/reports/assets/fonts/` with the licence (`OFL.txt`).
+## Headline findings
+- **Set pieces made a quarter of the chances.** Of the tournament's 120.8 xG, 31.7 (26%) came from set pieces within 15 seconds of the restart, 9.4 (8%) from penalties and 79.8 (66%) from open play.
+- **Finishing decided reputations.** Against the non-penalty chances they made, Spain scored 3.4 goals more than expected, the most of the 24 teams; France scored 6.4 fewer and Portugal 5.4 fewer.
+- **Pressing harder went with conceding less, but only weakly.** Across the 24 teams the rank correlation between PPDA and goals conceded per match is 0.21 (0.33 with xG conceded). With 24 teams, that's a scatter, not a law.
+- **The finalists, from their opposition reports:** Spain won the ball higher than anyone (5.1 high turnovers per match) and turned 21.2% of possessions into shots, also the most; England rarely received between the lines (10.4% of receptions, 2nd lowest of 24, from 360 data).
+- **Scouting:** of the 265 players with 180+ minutes, Aymeric Laporte has the highest overall score for his position (73, a carrying centre-back); the ones to watch, good players on teams out before the semi-finals, are led by Ukraine's Mykola Matvienko.
+
+| Pressing and goals conceded | Finishing against chances |
+|---|---|
+| ![Pressing against goals conceded per match, 24 teams](reports/figures/pressing_vs_conceded.png) | ![Non-penalty goals minus npxG, 24 teams](reports/figures/finishing.png) |
+
+| Team analysis | Opposition report | Scouting report |
+|---|---|---|
+| ![Spain: team analysis](reports/thumbnails/spain_analysis.png) | ![Spain: opposition report](reports/thumbnails/spain_opposition.png) | ![Euro 2024 scouting report](reports/thumbnails/euro2024_scouting.png) |
+
+## Quick start
+Python 3.12 and [uv](https://docs.astral.sh/uv/):
+
+```bash
+make install                                         # uv sync and the pre-commit hooks
+make pipeline                                        # download, adapt, and build the tables
+make reports                                         # team reports (England, Spain), scouting report, README figures
+make player PLAYER="Lamine Yamal"                    # any player's scouting profile
+make test                                            # the checks, including against public figures
+```
+
+## Pipeline
+```mermaid
+flowchart LR
+    raw["<b>raw</b><br/>StatsBomb JSON:<br/>events, lineups, 360"] -->|make silver<br/>kloppy adapter| silver["<b>silver</b><br/>canonical Parquet:<br/>events, lineups, matches,<br/>freeze frames"]
+    silver -->|make actions<br/>Python| gold1["<b>gold</b><br/>actions (SPADL, xT, VAEP),<br/>possessions, events extra,<br/>event context (360)"]
+    gold1 -->|make gold<br/>DuckDB SQL| gold2["<b>gold</b><br/>shots, passes, player match,<br/>player totals, team match"]
+    gold2 -->|make reports| out["<b>reports</b><br/>team analysis, opposition,<br/>scouting, figures"]
+    ingest(["make ingest<br/>StatsBomb open data"]) --> raw
+```
+
+Silver and the Python-built gold tables are checked against schemas (pandera), and the SQL tables by tests. Only the adapter knows about StatsBomb: everything after silver reads the canonical schema, so another provider needs only a new adapter.
+
+**The tables**, in `data/` (rebuilt by `make pipeline`, not kept in git):
+
+| Layer | Table | One row per |
+|---|---|---|
+| silver | `events`, `lineups`, `matches`, `freeze_frames` | event; player per match (minutes, position); match (with formations); visible player per 360 frame |
+| gold | `actions` | on-ball action in SPADL form, with its xT and VAEP |
+| gold | `possessions` | possession: start zone, duration, how it ended |
+| gold | `events_extra` | event SPADL leaves out: pressures, recoveries, aerial duels, fouls won, dispossessions, offsides |
+| gold | `event_context` | event with a usable 360 frame: opponents bypassed, pressure, shot cone, defensive line |
+| gold | `shots`, `passes` | shot (xG, result, 360 context); pass (progressive, key pass, xA, line-breaking) |
+| gold | `player_match`, `player_totals` | player per match; player over the tournament (per 90, possession-adjusted, rates) |
+| gold | `team_match` | team per match: xG split, PPDA, field tilt, high turnovers, line height |
 
 ## Reports
 Two PDFs per team, for any of the 24, in `reports/`:
 
 ```bash
-make pipeline && make reports                        # England and Spain, and the scouting report
 make reports TEAMS="Croatia Czech_Republic"          # any teams; underscores for spaces
 ```
 
@@ -70,3 +113,10 @@ Known differences, none of them errors in the pipeline:
 - **Penalties:** the public statistics give 11 awarded and 8 scored, but leave out Harry Kane's penalty in the semi-final against the Netherlands. The data has 12 and 9.
 - **Assists:** they follow StatsBomb, which credits fewer passes than UEFA (UEFA also counts, for example, deflected passes), so only the top assister matches.
 - **Fouls and cards:** counted differently by each source; StatsBomb records no cards shown to coaches or staff. Not compared.
+
+## Data sources and credits
+- **Event data:** [StatsBomb open data](https://github.com/statsbomb/open-data), Euro 2024. Every chart and report credits StatsBomb as the data source, as their user agreement requires.
+- **xT grid:** Karun Singh, ["Introducing Expected Threat (xT)"](https://karun.in/blog/expected-threat.html). The published 12 × 8 grid, fitted on the 2017/18 Premier League season, is stored unchanged in `src/pitchline/metrics/xt_grid.json`.
+- **SPADL vocabulary:** action types, results and body parts follow [socceraction](https://github.com/ML-KULeuven/socceraction) (MIT licence), from Decroos et al., "Actions Speak Louder than Goals: Valuing Player Actions in Soccer" (KDD 2019).
+- **Charts:** pitches and the profile pizza are drawn with [mplsoccer](https://github.com/andrewRowlinson/mplsoccer) (MIT licence) on matplotlib.
+- **Font:** [Inter](https://github.com/rsms/inter) by Rasmus Andersson, under the SIL Open Font License 1.1. Its Regular, SemiBold and Bold files are bundled in `src/pitchline/reports/assets/fonts/` with the licence (`OFL.txt`).
