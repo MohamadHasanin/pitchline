@@ -53,3 +53,28 @@ def test_player_report_is_written_under_a_plain_name(tmp_path, profiled):
     path = scouting.player_report("fullkrug", tmp_path, profiled=profiled)
     assert path == tmp_path / "niclas_fullkrug.pdf" and path.read_bytes()[:5] == b"%PDF-"
     assert (tmp_path / "thumbnails" / "niclas_fullkrug.png").exists()
+
+
+def test_shortlist_is_the_best_of_each_position_then_three_of_each_watch_list(profiled):
+    from pitchline.reports import player_findings, scouting_pages
+
+    short = scouting_pages.shortlist(profiled)
+    assert short.index.is_unique
+    best = short[short["reason"].str.startswith("Best")]
+    assert set(best.index) == set(player_findings.most_significant(profiled, n=1).index)
+    for reason in ("One to watch", "Breakout"):
+        assert (short["reason"] == reason).sum() == scouting_pages.SHORTLIST_WATCH
+
+
+def test_tournament_report_holds_every_part(profiled):
+    import matplotlib.pyplot as plt
+
+    from pitchline.reports import profile, scouting_pages
+
+    pages = 0
+    for fig in scouting.tournament_pages(profile.tables(), profiled):
+        assert any(t.get_text().startswith("Data: StatsBomb") for t in fig.texts)
+        plt.close(fig)
+        pages += 1
+    lists = 2 + len(scouting_pages.SIGNIFICANT_PAGES) + 2  # cover, method, lists
+    assert pages == lists + 4 * len(scouting_pages.shortlist(profiled))

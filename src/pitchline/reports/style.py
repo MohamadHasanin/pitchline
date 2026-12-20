@@ -149,16 +149,19 @@ def rank(values: pd.Series, team: str, higher_is_better: bool | None = None) -> 
     return int(values.rank(ascending=higher_is_better is False, method="min")[team])
 
 
-def page(team: str, title: str, subtitle: str, matches: int, minutes: float) -> tuple:
+def page(team: str, title: str, subtitle: str, matches: int, minutes: float,
+         colour: str | None = None) -> tuple:  # fmt: skip
     """An A4 landscape page with the header and footer drawn; returns (figure, body grid),
-    the grid being the 12 x 12 layout of the space between them."""
+    the grid being the 12 x 12 layout of the space between them. `team` labels the header
+    in its colour, or in `colour` for a page about no one team (e.g. the tournament)."""
+    colour = colour or accent(team)
     fig = plt.figure(figsize=A4_LANDSCAPE)
     fig.add_artist(  # the team's colour runs down the header's left edge
-        plt.Rectangle((0.035, 0.885), 0.006, 0.07, color=accent(team), transform=fig.transFigure)
+        plt.Rectangle((0.035, 0.885), 0.006, 0.07, color=colour, transform=fig.transFigure)
     )
     fig.text(0.05, 0.93, title, fontsize=20, weight="bold", va="center")
     fig.text(0.05, 0.895, subtitle, fontsize=10.5, color=MUTED, va="center")
-    fig.text(0.965, 0.93, team.upper(), fontsize=10, weight="semibold", color=accent(team),
+    fig.text(0.965, 0.93, team.upper(), fontsize=10, weight="semibold", color=colour,
              ha="right", va="center")  # fmt: skip
     footer(fig, matches, minutes)
     grid = GridSpec(12, 12, figure=fig, left=0.05, right=0.965, top=0.845, bottom=0.085)
