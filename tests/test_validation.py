@@ -5,7 +5,7 @@ import json
 import pandas as pd
 import pytest
 
-from pitchline.adapters.statsbomb import SILVER_DIR
+from pitchline.adapters.statsbomb import LINEUPS_DIR, SILVER_DIR
 from pitchline.ingest.statsbomb import RAW_DIR
 
 pytestmark = pytest.mark.skipif(
@@ -84,3 +84,24 @@ def test_player_ids_are_consistent(lineups):
 def test_players_are_in_lineup(match, events, lineups):
     in_events = set(of_match(events, match)["player_id"].dropna())
     assert in_events <= {i for i, _ in lineups[str(match["match_id"])]}
+
+
+def test_team_minutes_are_eleven_times_the_match_length(match, events):
+    """Each team's player minutes add up to 11 x the match length (stoppage and extra time
+    included, the shootout left out), less the time left after each sending-off: the plan's
+    check that no minute is missing or counted twice."""
+    play = of_match(events, match)
+    play = play[play["period"] < 5]
+    periods = play.groupby("period")["timestamp_s"].max()  # each period's length, seconds
+    lineups = pd.read_parquet(LINEUPS_DIR / f"{match['match_id']}.parquet")
+    card = play["extra"].map(lambda s: json.loads(s).get("card"))
+    sent_off = play[card.isin(["red", "second_yellow"]) & play["player_id"].isin(
+        lineups["player_id"])]  # fmt: skip
+    for team_id in team_ids(match):
+        lost = sum(
+            (periods[c.period] - c.timestamp_s) + periods[periods.index > c.period].sum()
+            for c in sent_off[sent_off["team_id"] == team_id].itertuples()
+        )
+        expected = (11 * periods.sum() - lost) / 60
+        played = lineups.loc[lineups["team_id"] == team_id, "minutes"].sum()
+        assert played == pytest.approx(expected, abs=1e-6), team_id

@@ -1,4 +1,4 @@
-"""The team findings: from a team's 53-measure profile, the 3-5 things that set it apart
+"""The team findings: from a team's 54-measure profile, the 3-5 things that set it apart
 from the other 23 teams, each as a sentence with its number and rank and a coaching
 implication for the staff preparing to face it, plus "how to beat them".
 
@@ -178,6 +178,14 @@ TEXTS = {
         "Don't leave your full-backs alone against their dribblers: double up.",
         "{team} seldom dribble: {value} take-ons per match, {rank}.",
         "They will pass rather than dribble: mark tight and read the pass.",
+    ),
+    "directness": (
+        "{team} go forward fast: {value} metres advanced per second on the ball, {rank}.",
+        "Expect quick, vertical attacks: protect the space behind your midfield and stop the "
+        "first forward pass.",
+        "{team} build patiently: {value} metres advanced per second on the ball, {rank}.",
+        "Let them circulate in front of you: stay compact, and press when they go sideways or "
+        "back.",
     ),
     "ppda": (
         "{team} sit off: {value} opponent passes per defensive action, {rank}.",

@@ -1,4 +1,4 @@
-"""The team profile: 53 measures for each of the 24 teams over the whole tournament, the
+"""The team profile: 54 measures for each of the 24 teams over the whole tournament, the
 catalogue the opposition report draws its findings from, and each team's place on each.
 
 Every measure is read or aggregated from the gold tables (no new gold metrics), over all of a
@@ -75,6 +75,9 @@ MEASURES = [
     Measure("box_entries", "Box entries per match", IN_POSS, "{:.1f}", True),
     Measure("crosses_per_entry", "Crosses per final-third entry", IN_POSS, "{:.2f}", None),
     Measure("take_ons", "Take-ons per match", IN_POSS, "{:.1f}", None),
+    Measure(
+        "directness", "Directness: metres advanced per second on the ball", IN_POSS, "{:.2f}", None
+    ),  # fmt: skip
     # out of possession
     Measure("ppda", "PPDA (opponent passes per defensive action)", OUT_POSS, "{:.1f}", False),
     Measure("high_turnovers", "High turnovers per match", OUT_POSS, "{:.1f}", True),
@@ -225,6 +228,7 @@ def profile(t: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
     crosses = passes[passes["pass_type"] == "cross"].groupby("team_id").size()
     out["crosses_per_entry"] = ratio(crosses, third)
     out["take_ons"] = per_match(acts[acts["type_name"] == "take_on"].groupby("team_id").size())
+    out["directness"] = directness(acts, poss)
 
     # --- out of possession
     out["ppda"] = team["ppda"].mean()
@@ -320,6 +324,21 @@ def progressive_carries(acts: pd.DataFrame) -> pd.DataFrame:
     passes in passes.sql."""
     c = acts[acts["type_name"] == "dribble"]
     return c[to_goal(c["end_x"], c["end_y"]) <= 0.75 * to_goal(c["start_x"], c["start_y"])]
+
+
+def directness(acts: pd.DataFrame, poss: pd.DataFrame) -> pd.Series:
+    """Per team, metres advanced towards the opponent's goal per second on the ball: over its
+    possessions of 2+ actions, from the first action's start to the last one's end, divided
+    by the possessions' duration. High: direct; low: patient."""
+    own = acts[acts["team_id"] == acts["possession_team_id"]].sort_values("action_id")
+    by = own.groupby(["game_id", "possession_id", "team_id"])
+    chains = pd.DataFrame({"advance": by["end_x"].last() - by["start_x"].first(),
+                           "actions": by.size()}).reset_index()  # fmt: skip
+    chains = chains.merge(poss[["game_id", "possession_id", "team_id", "duration"]],
+                          on=["game_id", "possession_id", "team_id"])  # fmt: skip
+    chains = chains[(chains["actions"] >= 2) & (chains["duration"] > 0)]
+    totals = chains.groupby("team_id")[["advance", "duration"]].sum()
+    return totals["advance"] / totals["duration"]
 
 
 def carries_into(acts: pd.DataFrame, zone) -> pd.Series:

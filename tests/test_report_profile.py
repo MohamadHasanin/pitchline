@@ -1,4 +1,4 @@
-"""The team profile: 53 catalogue measures for the 24 teams, and their places."""
+"""The team profile: 54 catalogue measures for the 24 teams, and their places."""
 
 import pandas as pd
 import pytest
@@ -29,6 +29,19 @@ def test_ball_losses_are_failed_actions_and_being_tackled():
     assert sorted(losses["x"]) == [10.0, 30.0, 40.0, 70.0]  # no own goal, no set piece
 
 
+def test_directness_is_metres_advanced_per_second_on_the_ball():
+    acts = pd.DataFrame(
+        {"game_id": "g", "team_id": "a", "possession_team_id": ["a", "a", "b", "a", "a"],
+         "possession_id": [1, 1, 1, 2, 3], "action_id": [1, 2, 3, 4, 5],
+         "start_x": [20.0, 30.0, 50.0, 40.0, 60.0], "end_x": [30.0, 50.0, 40.0, 45.0, 70.0]}
+    )  # fmt: skip
+    poss = pd.DataFrame({"game_id": "g", "team_id": "a", "possession_id": [1, 2, 3],
+                         "duration": [6.0, 3.0, 0.0]})  # fmt: skip
+    # possession 1: from x = 20 to 50 in 6 s (the other team's touch left out); 2 has one
+    # action and 3 no duration: neither counts
+    assert profile.directness(acts, poss).to_dict() == {"a": pytest.approx(30 / 6)}
+
+
 def test_places_follow_the_direction_and_percentiles_stay_inside():
     table = pd.DataFrame({m.key: [1.0, 2.0, 3.0] for m in profile.MEASURES},
                          index=["x", "y", "z"])  # fmt: skip
@@ -51,7 +64,7 @@ def table():
 
 def test_every_team_and_every_measure(table):
     keys = [m.key for m in profile.MEASURES]
-    assert len(keys) == len(set(keys)) == 53
+    assert len(keys) == len(set(keys)) == 54
     assert list(table.columns) == keys
     assert set(table.index) == set(data.teams())
     assert set(m.group for m in profile.MEASURES) == set(profile.PHASES)

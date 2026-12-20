@@ -35,7 +35,7 @@ class Context:
     team: str  # name as in the data, e.g. "Spain"
     team_id: str
     tables: dict[str, pd.DataFrame]
-    profile: pd.DataFrame  # 24 teams x 53 measures
+    profile: pd.DataFrame  # 24 teams x 54 measures
     places: pd.DataFrame
     matches: pd.DataFrame  # the team's matches, from its side
     minutes: float
