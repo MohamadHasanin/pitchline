@@ -42,6 +42,7 @@ class Catalogue:
     per_group: int = 2  # headline findings per group at most
     most: int = 5
     fewest: int = 3
+    fill: dict[str, str] = field(default_factory=dict)  # more placeholders, e.g. the pool
     by_key: dict[str, Measure] = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -138,7 +139,7 @@ def candidates(catalogue: Catalogue, table: pd.DataFrame, name: str) -> list[Fin
         side = "high" if p >= 0.5 else "low"
         high, high_do, low, low_do = catalogue.texts[m.key]
         fill = {catalogue.name_field: name, "value": m.fmt.format(value),
-                "rank": rank_text(table[m.key], name, side)}  # fmt: skip
+                "rank": rank_text(table[m.key], name, side), **catalogue.fill}  # fmt: skip
         headline = (high if side == "high" else low).format(**fill)
         implication = high_do if side == "high" else low_do
         judged = verdict(p)
